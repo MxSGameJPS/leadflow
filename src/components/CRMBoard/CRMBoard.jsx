@@ -563,7 +563,7 @@ export default function CRMBoard({ initialLeads = [] }) {
       {captureResults.filter(x=>x.status==="review"&&!captureRecords.some(record=>record.leadId===x.leadId&&isCaptureError(record.status))).map(x=><div className={s.approvedWarning} key={x.leadId}><strong>{leads.find(lead=>lead.id===x.leadId)?.name||x.leadId}</strong> — {x.reason}</div>)}
       {items.map(item=><article className={s.approvedRow+(errors?" "+s.approvedRowWarning:"")} key={item.leadId}><div><strong>{item.lead.name}</strong><small>{item.chatId.startsWith("pending:")?"Número não validado":item.chatId}</small>{errors&&<small>{captureErrorReason(item)}</small>}</div><span>{errors?"Erro":item.status==="sending"?"Enviando":"Aguardando envio"}</span>
       {errors&&["invalid_number","number_review"].includes(item.status)&&<button type="button" disabled={captureBusy||captureIntakePaused} onClick={()=>retryCorrectedCaptureNumber(item.leadId)}>Reenfileirar após corrigir número</button>}
-      {errors&&item.status==="approval_error"&&<button type="button" disabled={captureBusy||captureIntakePaused} onClick={()=>retryCaptureApproval(item.leadId)}>Revisar e aprovar novamente</button>}
+      {errors&&["approval_error","message_review"].includes(item.status)&&<button type="button" disabled={captureBusy||captureIntakePaused} onClick={()=>retryCaptureApproval(item.leadId)}>Revisar e aprovar novamente</button>}
       <a href={"/crm/"+encodeURIComponent(item.leadId)}>Abrir lead</a></article>)}
       {!items.length&&<p>{errors?"Nenhum lead com erro neste recorte.":"Nenhum lead aguardando envio neste recorte."}</p>}
     </section>;
