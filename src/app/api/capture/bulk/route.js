@@ -1,3 +1,4 @@
+import {hasOtherSessionData} from "../../../../services/whatsapp/sessionContinuity.js";
 import {commercialAccountId} from "../../../../services/whatsapp/accountIdentity.js";
 import {NextResponse} from "next/server";
 import {prisma} from "../../../../lib/prisma.js";
@@ -28,6 +29,7 @@ export async function POST(request){
    if(data.confirmation!=="CONFIRMO CONTROLE DE APROVACOES")return fail("Confirme a alteração.");
    return NextResponse.json(setCaptureIntakePaused(data.action==="pause_intake"));
   }
+  if(await hasOtherSessionData(prisma,commercialAccountId()))return fail("Migre o histórico da sessão antiga antes de aprovar novos contatos.",409);
   if(data.action==="repair"){
    if(captureIntakePaused())return fail("Novas aprovações estão pausadas.",423);
    if(data.confirmation!=="CORRIGI O NUMERO")return fail("Confirme que alterou o número no CRM.");

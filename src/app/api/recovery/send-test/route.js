@@ -1,3 +1,4 @@
+import {hasOtherSessionData} from "../../../../services/whatsapp/sessionContinuity.js";
 import {commercialAccountId,openwaConnectionId} from "../../../../services/whatsapp/accountIdentity.js";
 import { NextResponse } from "next/server";
 import { prisma } from "../../../../lib/prisma.js";
@@ -16,6 +17,8 @@ export async function POST(request) {
   if(!localHost || !sameOrigin)
     return NextResponse.json({error:"Abra o LeadFlow em http://localhost:3000 e tente novamente. A origem precisa corresponder ao endereço local."},{status:403});
   const sessionId=commercialAccountId();
+  if(await hasOtherSessionData(prisma,sessionId))return NextResponse.json({error:"Migração da conta pendente."},{status:409});
+  try{openwaConnectionId()}catch(error){return NextResponse.json({error:error.message},{status:400})}
   const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,"");
   const key=process.env.OPENWA_API_KEY?.trim();
   const {chatId,confirmation}=await request.json().catch(()=>({}));

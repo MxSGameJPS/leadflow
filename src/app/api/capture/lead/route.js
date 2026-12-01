@@ -1,3 +1,4 @@
+import {hasOtherSessionData} from "../../../../services/whatsapp/sessionContinuity.js";
 import {commercialAccountId} from "../../../../services/whatsapp/accountIdentity.js";
 import {NextResponse} from "next/server";
 import {prisma} from "../../../../lib/prisma.js";
@@ -22,6 +23,7 @@ export async function GET(request){
 export async function POST(request){
  if(process.env.NODE_ENV==="production")return NextResponse.json({error:"Somente ambiente local."},{status:403});
  try{
+  if(await hasOtherSessionData(prisma,commercialAccountId()))return NextResponse.json({error:"Migre o histórico da sessão antiga antes de modificar autorizações."},{status:409});
   const {leadId,action,messageText,confirmed,whatsapp,approachVariant}=await request.json();
   const lead=await getLead(leadId);
   if(!lead)return invalid("Lead não encontrado.");
