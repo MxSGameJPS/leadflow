@@ -1,3 +1,5 @@
+import {isExplicitInvalidRecipient} from "../src/services/whatsapp/dispatchSafety.js";
+import {requeueCaptureFailures} from "../src/services/capture/requeueFailures.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {mkdtempSync,rmSync,readdirSync,readFileSync} from "node:fs";
@@ -71,6 +73,16 @@ test("migração SQLite preserva aprovações, IDs, datas, cota e impede repeti�
   // The next connection is unrelated to storage, with no new migration.
   process.env.OPENWA_SESSION_ID="third";
   assert.equal(await db.captureApproval.count({where:{sessionId:commercialAccountId(),status:"approved"}}),2);
+  await db.lead.create({data:{id:"lead-c",name:"Empresa teste",stage:"erro"}});
+  const options={sessionId:target,expected:1,confirmed:true,getWorkspace:async()=>({lastContactAt:"",contactCount:0}),now:day};
+  await assert.rejects(requeueCaptureFailures(db,{...options,confirmed:false}),/confirme/);
+  await assert.rejects(requeueCaptureFailures(db,{...options,expected:27}),/esperados 27/);
+  const restored=await requeueCaptureFailures(db,options);
+  assert.equal(restored.requeued,1);
+  assert.equal((await db.captureApproval.findUnique({where:{id:"sending1"}})).status,"approved");
+  assert.equal((await db.captureApproval.findUnique({where:{id:"sent1"}})).status,"sent");
+  assert.equal((await db.lead.findUnique({where:{id:"lead-c"}})).stage,"novo");
+  assert.equal((await getCaptureDailyUsage(db,target,day)).used,2);
   await db.whatsAppLeadLink.create({data:{sessionId:target,chatId:"conflict@c.us",leadId:"one"}});
   await db.whatsAppLeadLink.create({data:{sessionId:"other",chatId:"conflict@c.us",leadId:"two"}});
   await db.captureApproval.create({data:{sessionId:"other",leadId:"not-moved",chatId:"5511999990009@c.us",status:"approved"}});
@@ -95,4 +107,10 @@ test("ID de conexão não volta a ser usado como chave comercial",()=>{
   }
  }
  scan("src");scan("scripts");
+});
+
+test("falha de conexão nunca equivale a número inválido",()=>{
+ for(const [status,detail] of [[404,"Invalid session"],[500,"invalid recipient"],[400,"Invalid connection"],[422,"invalid recipient: session disconnected"],[400,"invalid"]])assert.equal(isExplicitInvalidRecipient(status,detail),false);
+ assert.equal(isExplicitInvalidRecipient(422,"invalid recipient"),true);
+ assert.equal(isExplicitInvalidRecipient(400,"phone number does not exist"),true);
 });
