@@ -9,6 +9,7 @@ import {PrismaClient} from "@prisma/client";
 import {getRecoveryRest} from "../src/services/recovery/workSchedule.js";
 import {captureRunning,captureCampaignActive} from "../src/services/capture/dispatchControl.js";
 import {CAPTURE_DAILY_LIMIT,captureCanDispatch,getCaptureDailyUsage} from "../src/services/capture/dailyQuota.js";
+import {syncCaptureStageSafely,syncExistingCaptureStages} from "../src/services/capture/crmSync.js";
 import {prepareAutonomousCaptureMessage} from "../src/services/capture/autonomousMessage.js";
 import {scanCaptureFollowups,dispatchCaptureFollowup} from "../src/services/capture/followup.js";
 import {recoveryRunning} from "../src/services/recovery/dispatchControl.js";
@@ -76,7 +77,7 @@ async function captureOne(){
  if(new Date().getDay()===0)return;
  if(!captureRunning())return;
  const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();
- if(!sessionId||!base||!key)return;
+ if(!sessionId||!base||!key){console.warn("[captação] Configuração OpenWA incompleta; sem envio.");return;}
  const conflict=await prisma.recoveryDispatch.count({where:{sessionId,status:"sending"}});
  const captureConflict=await prisma.captureApproval.count({where:{sessionId,status:"sending"}})+await prisma.captureFollowup.count({where:{sessionId,status:{in:["sending","uncertain"]}}});
  // Tentativas incertas ficam isoladas por lead e nunca voltam a "approved" automaticamente.
@@ -92,20 +93,32 @@ async function captureOne(){
   prisma.captureApproval.findMany({where:{sessionId,status:"approved",approachVariant:{notIn:["black_friday","auto_black_friday"]}},orderBy:{approvedAt:"asc"},take:30})
  ]):[[],await prisma.captureApproval.findMany({where:{sessionId,status:"approved",approachVariant:{notIn:["black_friday","auto_black_friday"]}},orderBy:{approvedAt:"asc"},take:30})];
  const rows=[...promos,...normal];
+ if(!promotional){const expired=await prisma.captureApproval.count({where:{sessionId,status:"approved",approachVariant:{in:["black_friday","auto_black_friday"]}}});if(expired)console.warn("[captação] "+expired+" aprovação(ões) de campanha inativa; revise as mensagens antes de liberar.");}
  for(const item of rows){
   // Nunca despachar uma oferta Black Friday com o modo desativado ou fora da janela.
   if(["black_friday","auto_black_friday"].includes(item.approachVariant)&&!captureCampaignActive())continue;
-  if(!/^55\d{10,11}@c\.us$/.test(item.chatId)||!item.messageText?.trim())continue;
+  if(!/^55\d{10,11}@c\.us$/.test(item.chatId)||!item.messageText?.trim()){
+   const status=!/^55\d{10,11}@c\.us$/.test(item.chatId)?"number_review":"message_review";
+   const errorReason=status==="number_review"?"Destinatário inválido na fila.":"Mensagem de abordagem vazia.";
+   const changed=await prisma.captureApproval.updateMany({where:{id:item.id,status:"approved",chatId:item.chatId,messageText:item.messageText},data:{status,errorReason}});
+   if(changed.count)await syncCaptureStageSafely(item.leadId,status);
+   console.warn("[captação] "+errorReason,item.leadId);continue;
+  }
   const linkedChats=await prisma.whatsAppLeadLink.findMany({where:{leadId:item.leadId},select:{chatId:true}});
   const knownChatIds=[item.chatId,...linkedChats.map(link=>link.chatId)];
   const recovery=await prisma.recoveryDecision.count({where:{sessionId,chatId:{in:knownChatIds}}});
   const previouslySent=await prisma.recoveryDispatch.count({where:{sessionId,chatId:{in:knownChatIds}}});
-  if(recovery||previouslySent){console.error("[captação] Contato consta na Recuperação, pulando:",item.leadId);continue}
+  if(recovery||previouslySent){
+   const changed=await prisma.captureApproval.updateMany({where:{id:item.id,status:"approved"},data:{status:"message_review",errorReason:"Contato já consta na Recuperação; revisar para evitar duplicidade."}});
+   if(changed.count)await syncCaptureStageSafely(item.leadId,"message_review");
+   console.error("[captação] Contato consta na Recuperação, pulando:",item.leadId);continue
+  }
   if(!captureRunning())return;
   try{
    const workspace=await getLeadWorkspace(item.leadId);
    if(workspace.lastContactAt&&new Date(workspace.lastContactAt)>new Date(item.approvedAt)){
-    await prisma.captureApproval.updateMany({where:{id:item.id,status:"approved"},data:{status:"message_review"}});
+    const changed=await prisma.captureApproval.updateMany({where:{id:item.id,status:"approved"},data:{status:"message_review",errorReason:"Contato manual mais recente que a aprovação."}});
+    if(changed.count)await syncCaptureStageSafely(item.leadId,"message_review");
     console.error("[captação] Contato manual mais recente que a aprovação; despacho suspenso:",item.leadId);
     continue;
    }
@@ -121,7 +134,8 @@ async function captureOne(){
     await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{messageText:outgoingText}});
    }
   }catch(error){
-   await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"message_review"}});
+   await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"message_review",errorReason:"Falha ao preparar mensagem; revise antes do envio."}});
+   await syncCaptureStageSafely(item.leadId,"message_review");
    console.error("[captação] Falha antes do envio; revisar mensagem:",error.message);
    return;
   }
@@ -152,14 +166,15 @@ async function captureOne(){
      throw err;
     }
    }
-   await prisma.captureApproval.update({where:{id:item.id},data:{status:"sent",sentAt:new Date()}});
+   await prisma.captureApproval.update({where:{id:item.id},data:{status:"sent",sentAt:new Date(),errorReason:""}});
    // The dispatch is already confirmed. A CRM sync failure must never mark it uncertain or retry the message.
-   try{const lead=await getLead(item.leadId);if(lead?.stage==="novo")await moveStage(item.leadId,"contatado");}
-   catch(stageError){console.error("[captação] Mensagem confirmada, mas atualização do CRM falhou:",item.leadId,stageError.message)}
+   await syncCaptureStageSafely(item.leadId,"sent");
    console.log("[captação] Confirmado:",item.leadId);
   }catch(e){
    const invalid=e.code==="INVALID_DESTINATION";
-   await prisma.captureApproval.update({where:{id:item.id},data:{status:invalid?"invalid_number":"uncertain"}}).catch(()=>{});
+   const status=invalid?"invalid_number":"uncertain";
+   const changed=await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status,errorReason:invalid?"OpenWA confirmou destinatário inválido.":"Resultado do envio incerto; confira o WhatsApp antes de nova tentativa."}}).catch(()=>null);
+   if(changed?.count)await syncCaptureStageSafely(item.leadId,status);
    console.error(invalid?"[captação] Número inválido confirmado — corrigir CRM:":"[captação] Resultado incerto — não repetir automaticamente:",e.message);
   }
   return;
@@ -248,6 +263,7 @@ let lastOutreachScan=0;
 let lastSocialCycle=0;
 let lastWeeklyCheck=0;
 let lastCaptureFollowupScan=0;
+let lastCaptureCrmSync=0;
 let lastSecondScan=0;
 async function check(){
  if(Date.now()-lastSocialCycle>=60000){
@@ -264,6 +280,7 @@ async function check(){
   catch(e){console.error("[inteligência] Monitoramento indisponível:",e.message)}
  }
  if(!sessionId){console.log("[expediente] OPENWA_SESSION_ID ausente.");return;}
+  if(Date.now()-lastCaptureCrmSync>=10*60*1000){lastCaptureCrmSync=Date.now();try{await syncExistingCaptureStages(prisma,sessionId)}catch(error){console.error("[captação] Sincronização CRM indisponível:",error.message)}}
  if(Date.now()-lastCaptureFollowupScan>10*60*1000){lastCaptureFollowupScan=Date.now();try{await scanCaptureFollowups(sessionId)}catch(error){console.error("[captação acompanhamento] Falha ao analisar:",error.message)}}
  if(Date.now()-lastSecondScan>=10*60*1000){lastSecondScan=Date.now();try{await scanRecoverySecondAttempts(sessionId)}catch(e){console.error("[recuperação 2ª] Análise indisponível:",e.message)}}
  const latest=await prisma.recoveryDecision.findFirst({where:{sessionId,sentAt:{not:null}},orderBy:{sentAt:"desc"},select:{chatId:true,sentAt:true}});

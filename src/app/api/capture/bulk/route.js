@@ -1,6 +1,7 @@
 import {NextResponse} from "next/server";
 import {prisma} from "../../../../lib/prisma.js";
 import {authorizeCaptureBatch,repairInvalidCaptureNumber} from "../../../../services/capture/bulkApproval.js";
+import {latestTodaySend} from "../../../../services/capture/crmStatus.js";
 import {captureIntakePaused,setCaptureIntakePaused} from "../../../../services/capture/intakeControl.js";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
@@ -9,7 +10,13 @@ export async function GET(){
  if(process.env.NODE_ENV==="production")return fail("Disponível somente no computador local.",403);
  const sessionId=process.env.OPENWA_SESSION_ID?.trim();
  if(!sessionId)return fail("Sessão OpenWA ausente.");
- const items=await prisma.captureApproval.findMany({where:{sessionId},select:{leadId:true,status:true,chatId:true,messageText:true,approvedAt:true,sentAt:true},orderBy:{approvedAt:"desc"}});
+ const now=new Date(),start=new Date(now.getFullYear(),now.getMonth(),now.getDate()),end=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
+ const [records,followups]=await Promise.all([
+  prisma.captureApproval.findMany({where:{sessionId},select:{leadId:true,status:true,chatId:true,messageText:true,approvedAt:true,sentAt:true,errorReason:true},orderBy:{approvedAt:"desc"}}),
+  prisma.captureFollowup.findMany({where:{sessionId,status:"sent",sentAt:{gte:start,lt:end}},select:{leadId:true,sentAt:true}})
+ ]);
+ const byLead=new Map(followups.map(row=>[row.leadId,row.sentAt]));
+ const items=records.map(row=>({...row,todaySentAt:latestTodaySend(row.status==="sent"?row.sentAt:null,byLead.get(row.leadId),now)}));
  return NextResponse.json({items,intakePaused:captureIntakePaused()});
 }
 export async function POST(request){
@@ -21,6 +28,7 @@ export async function POST(request){
    return NextResponse.json(setCaptureIntakePaused(data.action==="pause_intake"));
   }
   if(data.action==="repair"){
+   if(captureIntakePaused())return fail("Novas aprovações estão pausadas.",423);
    if(data.confirmation!=="CORRIGI O NUMERO")return fail("Confirme que alterou o número no CRM.");
    return NextResponse.json(await repairInvalidCaptureNumber({sessionId:process.env.OPENWA_SESSION_ID?.trim(),leadId:data.leadId}));
   }

@@ -1,5 +1,6 @@
 export const STAGES = [
   { id: "novo", label: "Novo", sub: "Ainda não abordado" },
+  { id: "erro", label: "Erro", sub: "Revisão da captação necessária" },
   { id: "contatado", label: "Contatado", sub: "Mensagem enviada" },
   { id: "sem_resposta", label: "Sem resposta", sub: "Não respondeu — analisar" },
   { id: "com_resposta", label: "Com resposta", sub: "Respondeu — avançar" },
