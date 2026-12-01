@@ -51,7 +51,7 @@ t("qualificação forte alcança nota A", qualificationStrong.score >= 75 && qua
 t("MEDDIC mede completude do processo", qualificationStrong.meddic.overall >= 80);
 t("regionFromPhone 47 -> Joinville", /Joinville/.test(regionFromPhone("+5547999065600")));
 t("cityFromText joinville", cityFromText("loja em Joinville SC") === "Joinville/SC");
-t("STAGES tem 9 colunas", STAGES.length === 9);
+t("STAGES tem 10 colunas incluindo Erro", STAGES.length === 10 && STAGES.some(stage => stage.id === "erro" && stage.label === "Erro"));
 t("NEXT com_resposta -> proposta", NEXT.com_resposta === "proposta");
 t("msgKind rejeitada = recovery", msgKindForStage("proposta_rejeitada") === "recovery");
 t("msgKind sem_resposta = followup", msgKindForStage("sem_resposta") === "followup");
