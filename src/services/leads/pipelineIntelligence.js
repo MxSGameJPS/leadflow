@@ -1,6 +1,7 @@
 const DAY_MS=86_400_000;
 export const PIPELINE_STAGES=[
   {id:"novo",label:"Novo",probability:5,staleDays:7,closed:false},
+  {id:"erro",label:"Erro",probability:0,staleDays:7,closed:false},
   {id:"contatado",label:"Contatado",probability:15,staleDays:4,closed:false},
   {id:"sem_resposta",label:"Sem resposta",probability:8,staleDays:5,closed:false},
   {id:"com_resposta",label:"Com resposta",probability:35,staleDays:4,closed:false},
