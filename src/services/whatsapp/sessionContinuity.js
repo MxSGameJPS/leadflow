@@ -35,26 +35,40 @@ export async function hasOtherSessionData(db,active){
  }
  return false;
 }
-export async function migrateSession(db,{from,to,confirmed}){
- if(!from||!to||from===to||confirmed!==true)throw Error("Informe sessões distintas e confirme que pertencem ao mesmo número.");
+export async function migrateSessions(db,{from,to,confirmed}){
+ const sources=[...new Set(Array.isArray(from)?from:[from])];
+ if(!to||!sources.length||sources.some(id=>typeof id!=="string"||!id||id===to)||confirmed!==true)throw Error("Informe sessões distintas e confirme que pertencem ao mesmo número.");
  return db.$transaction(async tx=>{
-  const source=await inspectSessions(tx,to);
-  if(!source.previous.some(row=>row.sessionId===from))throw Error("Nenhum registro encontrado na sessão de origem.");
-  for(const model of IN_FLIGHT){
-   if(await tx[model].count({where:{sessionId:{in:[from,to]},status:"sending"}}))throw Error("Há envio em andamento ou interrompido. Confira o WhatsApp antes de migrar.");
-  }
-  const counts={};
+  const inventory=await inspectSessions(tx,to);
+  if(sources.some(id=>!inventory.previous.some(row=>row.sessionId===id)))throw Error("Sessão de origem não encontrada. Consulte o inventário novamente.");
+  const counts={},uncertain={};
+  // Preflight all sources before changing anything. Preserve every record
+  // rather than guessing which conflicting commercial history is correct.
   for(const [model,table,keys] of SESSION_MODELS){
-   const rows=await tx[model].findMany({where:{sessionId:from},select:Object.fromEntries(keys.map(key=>[key,true]))});
+   const rows=await tx[model].findMany({where:{sessionId:{in:[to,...sources]}},select:{sessionId:true,...Object.fromEntries(keys.map(key=>[key,true]))}});
+   const seen=new Map();
    for(const row of rows){
-    if(await tx[model].findFirst({where:{sessionId:to,...row},select:{id:true}}))throw Error("Conflito entre sessões em "+table+". Nenhum registro foi alterado; revisão manual necessária.");
-   }
-   if(rows.length){
-    // Only fixed table names from SESSION_MODELS are interpolated. IDs are
-    // bound parameters. SQL avoids Prisma @updatedAt changing historical dates.
-    counts[model]=await tx.$executeRawUnsafe('UPDATE "'+table+'" SET "sessionId" = ? WHERE "sessionId" = ?',to,from);
+    const key=JSON.stringify(keys.map(k=>row[k]));
+    if(seen.has(key)&&seen.get(key)!==row.sessionId)throw Error("Conflito entre sessões em "+table+". Nenhum registro foi alterado; revisão manual necessária.");
+    seen.set(key,row.sessionId);
    }
   }
-  return counts;
+  // The CLI requires the worker to be stopped. An interrupted "sending"
+  // is uncertain, never eligible for automatic retry.
+  for(const model of IN_FLIGHT){
+   const table=SESSION_MODELS.find(row=>row[0]===model)[1];
+   let total=0;
+   for(const id of [to,...sources]){
+    total+=await tx.$executeRawUnsafe('UPDATE "'+table+'" SET "status" = ? WHERE "sessionId" = ? AND "status" = ?', "uncertain",id,"sending");
+   }
+   if(total)uncertain[model]=total;
+  }
+  for(const [model,table] of SESSION_MODELS){
+   let total=0;
+   for(const id of sources)total+=await tx.$executeRawUnsafe('UPDATE "'+table+'" SET "sessionId" = ? WHERE "sessionId" = ?',to,id);
+   if(total)counts[model]=total;
+  }
+  return {counts,uncertain};
  },{maxWait:10000,timeout:120000});
 }
+export async function migrateSession(db,options){return migrateSessions(db,options)}

@@ -1,0 +1,58 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "node:net";
+import nextEnv from "@next/env";
+import { PrismaClient } from "@prisma/client";
+import { commercialAccountId } from "../src/services/whatsapp/accountIdentity.js";
+import { inspectSessions,migrateSessions } from "../src/services/whatsapp/sessionContinuity.js";
+import { setCaptureRunning } from "../src/services/capture/dispatchControl.js";
+import { setRecoveryRunning } from "../src/services/recovery/dispatchControl.js";
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
+process.chdir(root);
+nextEnv.loadEnvConfig(root,true);
+const db=new PrismaClient(), target=commercialAccountId();
+const args=process.argv.slice(2);
+const apply=args.includes("--migrate"), same=args.includes("--same-number"), all=args.includes("--all");
+const sources=args.flatMap((arg,index)=>arg==="--from"&&args[index+1]?[args[index+1]]:[]);
+const lock=path.join(root,".recovery-worker.lock");
+let fd=null;
+async function portIsFree(){
+ const port=Number(process.env.LEADFLOW_DEV_PORT||3000);
+ return new Promise(resolve=>{const server=createServer();server.once("error",()=>resolve(false));server.listen({host:"127.0.0.1",port,exclusive:true},()=>server.close(()=>resolve(true)))});
+}
+function lockWorker(){
+ try{fd=fs.openSync(lock,"wx")}
+ catch(error){
+  if(error.code!=="EEXIST")throw error;
+  const pid=Number(fs.readFileSync(lock,"utf8").trim());
+  let active=false;
+  if(Number.isInteger(pid)&&pid>0){try{process.kill(pid,0);active=true}catch(e){if(e.code!=="ESRCH")active=true}}
+  if(active)throw Error("Worker ativo. Encerre o LeadFlow antes de migrar.");
+  fs.unlinkSync(lock);fd=fs.openSync(lock,"wx");
+ }
+ fs.writeSync(fd,String(process.pid));
+}
+try{
+ const inventory=await inspectSessions(db,target);
+ console.log("Conta comercial permanente:",target);
+ console.table(inventory.previous.map(row=>({sessao:row.sessionId,registros:row.total,aprovados:row.approved})));
+ console.log("Aprovados já na conta:",inventory.current?.approved||0);
+ if(!apply){
+  console.log("Somente diagnóstico. Para migrar todas as sessões listadas, exclusivamente se forem do mesmo número: npm run whatsapp:account -- --migrate --all --same-number");
+  console.log("Para selecionar uma sessão: npm run whatsapp:account -- --migrate --from ID --same-number");
+ }else{
+  if(!same||(!all&&!sources.length)||(all&&sources.length))throw Error("Confirme o mesmo número e escolha --all ou --from ID.");
+  if(!await portIsFree())throw Error("Servidor LeadFlow ativo. Encerre todos os terminais do LeadFlow.");
+  lockWorker();
+  setCaptureRunning(false);setRecoveryRunning(false);
+  const selected=all?inventory.previous.map(row=>row.sessionId):sources;
+  if(!selected.length)console.log("Nenhuma sessão antiga para migrar.");
+  else console.log("Migração concluída:",JSON.stringify(await migrateSessions(db,{from:selected,to:target,confirmed:true})));
+  const final=await inspectSessions(db,target);
+  console.log("Aprovados recuperados na conta:",final.current?.approved||0);
+  console.log("Sessões antigas restantes:",final.previous.length);
+  console.log("Agentes pausados. Revise a fila e resultados incertos antes de religá-los.");
+ }
+}catch(error){console.error("[conta WhatsApp]",error.message);process.exitCode=1}
+finally{await db.$disconnect();if(fd!==null){try{fs.closeSync(fd);fs.unlinkSync(lock)}catch{}}}
