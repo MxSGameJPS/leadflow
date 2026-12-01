@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import {applyCaptureRecord,isCaptureError,captureErrorReason} from "../../services/capture/crmStatus.js";
 import { STAGES, STAGE_IDS } from "../../services/leads/stages.js";
 import {
   createLeadAction,
@@ -15,6 +16,7 @@ import {folderKey,nicheKey,nicheLabel,groupNiches} from "../../services/leads/cr
 
 const STAGE_COLOR = {
   novo: "#8b949e",
+  erro: "#ef4444",
   contatado: "#1473e6",
   sem_resposta: "#f59e0b",
   com_resposta: "#0ea5a5",
@@ -135,9 +137,10 @@ function displayText(value){return String(value||"").replace(/\\\\n/g,"\n").repl
 
 export default function CRMBoard({ initialLeads = [] }) {
   const router = useRouter();
-  const [leads, setLeads] = useState(initialLeads);
+  const [rawLeads, setLeads] = useState(initialLeads);
   const [view, setView] = useState("list");
   const [captureRecords,setCaptureRecords]=useState([]);
+  const leads=useMemo(()=>{const byLead=new Map(captureRecords.map(record=>[record.leadId,record]));return rawLeads.map(lead=>applyCaptureRecord(lead,byLead.get(lead.id)))},[rawLeads,captureRecords]);
   const [captureIntakePaused,setCaptureIntakePaused]=useState(false);
   const [captureBusy,setCaptureBusy]=useState(false);
   const [captureResults,setCaptureResults]=useState([]);
@@ -173,7 +176,7 @@ export default function CRMBoard({ initialLeads = [] }) {
     const savedCity = window.localStorage.getItem("leadflow_crm_city_folder");
     const savedView = window.localStorage.getItem("leadflow_crm_view");
     if (savedCity) setCityFolder(savedCity);
-    if (["list", "today", "pipeline", "approved"].includes(savedView)) setView(savedView);
+    if (["list", "today", "pipeline", "approved", "error"].includes(savedView)) setView(savedView);
   }, []);
 
   const cityFolders = useMemo(() => {
@@ -219,7 +222,7 @@ export default function CRMBoard({ initialLeads = [] }) {
   async function refreshCaptureRecords(){
     try{const response=await fetch("/api/capture/bulk",{cache:"no-store"});const data=await response.json();if(!response.ok)throw Error(data.error||"Falha ao consultar Captação.");setCaptureRecords(data.items||[]);setCaptureIntakePaused(data.intakePaused===true)}catch(error){showNotice(error.message)}
   }
-  useEffect(()=>{refreshCaptureRecords()},[]);
+  useEffect(()=>{refreshCaptureRecords();const timer=setInterval(refreshCaptureRecords,15000);return ()=>clearInterval(timer)},[]);
   async function toggleCaptureIntake(){
     setCaptureBusy(true);
     try{const response=await fetch("/api/capture/bulk",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:captureIntakePaused?"resume_intake":"pause_intake",confirmation:"CONFIRMO CONTROLE DE APROVACOES"})});const data=await response.json();if(!response.ok)throw Error(data.error||"Falha ao alterar.");setCaptureIntakePaused(data.paused===true);showNotice(data.paused?"Novas aprovações pausadas. Envios já aprovados permanecem na fila.":"Novas aprovações liberadas.","success");}catch(error){showNotice(error.message)}finally{setCaptureBusy(false)}
@@ -230,7 +233,7 @@ export default function CRMBoard({ initialLeads = [] }) {
     if(leadIds.length>50){showNotice("Aprovação limitada a 50 leads por vez.");return}
     if(!window.confirm("Autorizar o Agente de Captação a preparar e enviar o primeiro contato aos "+leadIds.length+" leads selecionados, conforme limites de expediente e cotas?"))return;
     setCaptureBusy(true);setCaptureResults([]);
-    try{const response=await fetch("/api/capture/bulk",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({leadIds,confirmation:"AUTORIZO PRIMEIRO CONTATO"})});const data=await response.json();if(!response.ok)throw Error(data.error||"Falha na aprovação.");setCaptureResults(data.results||[]);showNotice(data.approved+" autorizado(s), "+data.review+" para revisão.","success");setSelectedIds(new Set());await refreshCaptureRecords();changeView("approved");}catch(error){showNotice(error.message)}finally{setCaptureBusy(false)}
+    try{const response=await fetch("/api/capture/bulk",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({leadIds,confirmation:"AUTORIZO PRIMEIRO CONTATO"})});const data=await response.json();if(!response.ok)throw Error(data.error||"Falha na aprovação.");setCaptureResults(data.results||[]);showNotice(data.approved+" autorizado(s), "+data.review+" para revisão.","success");setSelectedIds(new Set());await refreshCaptureRecords();changeView(data.approved?"approved":"error");}catch(error){showNotice(error.message)}finally{setCaptureBusy(false)}
   }
   async function retryCorrectedCaptureNumber(leadId){
     if(!window.confirm("Você já corrigiu o número na ficha do CRM? O agente poderá tentar o novo número sem repetir o anterior."))return;
@@ -242,6 +245,11 @@ export default function CRMBoard({ initialLeads = [] }) {
       showNotice("Número atualizado; contato autorizado novamente.","success");
       await refreshCaptureRecords();
     }catch(error){showNotice(error.message)}finally{setCaptureBusy(false)}
+  }
+  async function retryCaptureApproval(leadId){
+    if(!window.confirm("Você revisou o cadastro e autoriza novamente o primeiro contato?"))return;
+    setCaptureBusy(true);
+    try{const response=await fetch("/api/capture/bulk",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({leadIds:[leadId],confirmation:"AUTORIZO PRIMEIRO CONTATO"})});const data=await response.json();if(!response.ok)throw Error(data.error||"Falha ao revisar.");showNotice(data.approved?"Lead aprovado novamente.":data.results?.[0]?.reason||"Revisão necessária.",data.approved?"success":"error");await refreshCaptureRecords()}catch(error){showNotice(error.message)}finally{setCaptureBusy(false)}
   }
   function changeView(next) {
     setView(next);
@@ -299,20 +307,10 @@ export default function CRMBoard({ initialLeads = [] }) {
     });
   }, [scopedLeads, stageFilter, nicheFilter, gradeFilter, quick, contactFilter, search, sort]);
 
-  const todayItems = useMemo(() => {
-    return visible
-      .map(lead => ({ lead, reason: priorityReason(lead) }))
-      .filter(item => item.reason)
-      .sort((a, b) => a.reason.rank - b.reason.rank || Number(b.lead.score || 0) - Number(a.lead.score || 0));
-  }, [visible]);
-
-  const todayStats = useMemo(() => ({
-    followups: todayItems.filter(item => item.reason.rank === 0).length,
-    replies: visible.filter(lead => lead.stage === "com_resposta").length,
-    hot: visible.filter(lead => lead.grade === "A" && lead.stage === "novo").length,
-    negotiations: visible.filter(lead => ["proposta", "negociacao"].includes(lead.stage)).length,
-  }), [todayItems, visible]);
-
+  const captureItems=useMemo(()=>{const byLead=new Map(visible.map(lead=>[lead.id,lead]));return captureRecords.filter(record=>byLead.has(record.leadId)).map(record=>({...record,lead:byLead.get(record.leadId)}))},[visible,captureRecords]);
+  const todayItems=useMemo(()=>captureItems.filter(item=>item.todaySentAt).sort((a,b)=>new Date(b.todaySentAt)-new Date(a.todaySentAt)),[captureItems]);
+  const errorItems=useMemo(()=>captureItems.filter(item=>isCaptureError(item.status)),[captureItems]);
+  const approvedItems=useMemo(()=>captureItems.filter(item=>item.status==="approved"||item.status==="sending"),[captureItems]);
   const byStage = useMemo(() => {
     const grouped = Object.fromEntries(STAGE_IDS.map(id => [id, []]));
     for (const lead of visible) {
@@ -550,24 +548,24 @@ export default function CRMBoard({ initialLeads = [] }) {
   }
 
   function renderToday() {
-    return <section className={s.todayPanel}>
-      <div className={s.todayStats}>
-        <article><span>Follow-ups</span><strong>{todayStats.followups}</strong><small>vencidos ou para hoje</small></article>
-        <article><span>Respostas</span><strong>{todayStats.replies}</strong><small>leads para avançar</small></article>
-        <article><span>Quentes</span><strong>{todayStats.hot}</strong><small>novos com prioridade</small></article>
-        <article><span>Pipeline</span><strong>{todayStats.negotiations}</strong><small>propostas / negociação</small></article>
-      </div>
-      <div className={s.todayQueue}>
-        <div className={s.queueHeading}><div><h2>Prioridades de hoje</h2><p>Prioridades da cidade e do nicho selecionados, respeitando os filtros.</p></div><span>{todayItems.length}</span></div>
-        {todayItems.length === 0 ? <div className={s.emptyState}><strong>Nada urgente por aqui</strong><p>Não há prioridades entre os leads deste recorte.</p></div>
-          : todayItems.map(({ lead, reason }) => <button key={lead.id} className={s.priorityItem} onClick={() => setActiveLeadId(lead.id)}>
-            <span className={`${s.priorityMark} ${s["priority_" + reason.kind]}`} />
-            <span className={`${s.scoreBadge} ${s["grade" + lead.grade]}`}>{lead.score}</span>
-            <span className={s.priorityText}><strong>{lead.name}</strong><small>{reason.label} · {lead.segment || "Sem categoria"}</small></span>
-            <span className={s.priorityStage}>{stageMeta(lead.stage).label}</span>
-            <span className={s.priorityArrow}>›</span>
-          </button>)}
-      </div>
+    return <section className={s.todayPanel}><div className={s.todayQueue}>
+      <div className={s.queueHeading}><div><h2>Contatos enviados hoje</h2><p>Primeiros contatos e acompanhamentos de captação confirmados no dia atual.</p></div><span>{todayItems.length}</span></div>
+      {todayItems.length===0?<div className={s.emptyState}><strong>Nenhum contato enviado hoje</strong><p>Os envios confirmados serão exibidos automaticamente.</p></div>:todayItems.map(({lead,todaySentAt})=><button key={lead.id} className={s.priorityItem} onClick={()=>setActiveLeadId(lead.id)}>
+      <span className={s.scoreBadge+" "+s["grade"+lead.grade]}>{lead.score}</span><span className={s.priorityText}><strong>{lead.name}</strong><small>{new Date(todaySentAt).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})} · {lead.segment||"Sem categoria"}</small></span><span className={s.priorityStage}>{stageMeta(lead.stage).label}</span><span className={s.priorityArrow}>›</span></button>)}
+    </div></section>;
+  }
+  function renderCaptureQueue(errors=false){
+    const items=errors?errorItems:approvedItems;
+    return <section className={s.approvedPanel}>
+      <h2>{errors?"Leads com erro na Captação":"Leads autorizados para Captação"}</h2>
+      <p>{errors?"Revise o motivo de cada falha. Envios incertos nunca são repetidos automaticamente.":"Aprovados aguardando envio ou em processamento, respeitando expediente e cotas."}</p>
+      <div className={s.approvedControls}><button type="button" onClick={refreshCaptureRecords}>Atualizar situação</button>{!errors&&<button type="button" disabled={captureBusy} onClick={toggleCaptureIntake}>{captureIntakePaused?"Retomar novas aprovações":"Pausar novas aprovações"}</button>}</div>
+      {captureResults.filter(x=>x.status==="review"&&!captureRecords.some(record=>record.leadId===x.leadId&&isCaptureError(record.status))).map(x=><div className={s.approvedWarning} key={x.leadId}><strong>{leads.find(lead=>lead.id===x.leadId)?.name||x.leadId}</strong> — {x.reason}</div>)}
+      {items.map(item=><article className={s.approvedRow+(errors?" "+s.approvedRowWarning:"")} key={item.leadId}><div><strong>{item.lead.name}</strong><small>{item.chatId.startsWith("pending:")?"Número não validado":item.chatId}</small>{errors&&<small>{captureErrorReason(item)}</small>}</div><span>{errors?"Erro":item.status==="sending"?"Enviando":"Aguardando envio"}</span>
+      {errors&&["invalid_number","number_review"].includes(item.status)&&<button type="button" disabled={captureBusy||captureIntakePaused} onClick={()=>retryCorrectedCaptureNumber(item.leadId)}>Reenfileirar após corrigir número</button>}
+      {errors&&item.status==="approval_error"&&<button type="button" disabled={captureBusy||captureIntakePaused} onClick={()=>retryCaptureApproval(item.leadId)}>Revisar e aprovar novamente</button>}
+      <a href={"/crm/"+encodeURIComponent(item.leadId)}>Abrir lead</a></article>)}
+      {!items.length&&<p>{errors?"Nenhum lead com erro neste recorte.":"Nenhum lead aguardando envio neste recorte."}</p>}
     </section>;
   }
 
@@ -691,7 +689,8 @@ export default function CRMBoard({ initialLeads = [] }) {
       <button className={view === "list" ? s.viewActive : ""} onClick={() => changeView("list")}>Leads</button>
       <button className={view === "today" ? s.viewActive : ""} onClick={() => changeView("today")}>Hoje <span>{todayItems.length}</span></button>
       <button className={view === "pipeline" ? s.viewActive : ""} onClick={() => changeView("pipeline")}>Pipeline</button>
-      <button className={view === "approved" ? s.viewActive : ""} onClick={() => changeView("approved")}>Aprovados <span>{captureRecords.filter(x=>x.status==="approved").length}</span></button>
+      <button className={view === "approved" ? s.viewActive : ""} onClick={() => changeView("approved")}>Aprovados <span>{approvedItems.length}</span></button>
+      <button className={view === "error" ? s.viewActive : ""} onClick={() => changeView("error")}>Erro <span>{errorItems.length}</span></button>
     </div>
 
     <section className={s.filterShell}>
@@ -720,14 +719,14 @@ export default function CRMBoard({ initialLeads = [] }) {
 
       <section className={s.center}>
         <div className={s.centerToolbar}>
-          <div><strong>{cityFolder === "all" ? "Todos os leads" : cityFolders.find(folder => folder.key === cityFolder)?.label || "Cidade"}{nicheFilter!=="all"?" / "+(nicheOptions.find(item=>item.value===nicheFilter)?.label||"Nicho"):""}</strong><span>{view === "today" ? `${todayItems.length} prioridades` : `${visible.length} de ${scopedLeads.length} leads`}</span></div>
-          {view !== "today" && <div className={s.bulkActions}>
+          <div><strong>{cityFolder === "all" ? "Todos os leads" : cityFolders.find(folder => folder.key === cityFolder)?.label || "Cidade"}{nicheFilter!=="all"?" / "+(nicheOptions.find(item=>item.value===nicheFilter)?.label||"Nicho"):""}</strong><span>{view === "today" ? `${todayItems.length} contatos enviados` : view === "error" ? `${errorItems.length} erros` : view === "approved" ? `${approvedItems.length} aprovados` : `${visible.length} de ${scopedLeads.length} leads`}</span></div>
+          {["list","pipeline"].includes(view) && <div className={s.bulkActions}>
             <button onClick={toggleVisibleSelection} disabled={!visible.length || deleting}>{allVisibleSelected ? "Desmarcar" : "Selecionar exibidos"}</button>
             {selectedCount > 0 && <button type="button" onClick={approveSelectedCapture} disabled={captureBusy||deleting||captureIntakePaused}>{captureBusy?"Aprovando...":captureIntakePaused?"Novas aprovações pausadas":"Aprovar "+selectedCount+" para Captação"}</button>}
             {selectedCount > 0 && <button className={s.bulkDelete} onClick={removeSelectedLeads} disabled={deleting}>Excluir {selectedCount}</button>}
           </div>}
         </div>
-        {view === "approved" ? <section className={s.approvedPanel}><h2>Leads autorizados para Captação</h2><p>Selecione leads na aba Leads e clique em Aprovar para Captação. Os aprovados recebem mensagem contextual preparada e entram na fila do agente; nenhum contato é enviado fora do expediente ou sem o agente ligado.</p><div className={s.approvedControls}><button type="button" onClick={refreshCaptureRecords}>Atualizar situação</button><button type="button" disabled={captureBusy} onClick={toggleCaptureIntake}>{captureIntakePaused?"Retomar novas aprovações":"Pausar novas aprovações"}</button></div>{captureResults.filter(x=>x.status==="review").map(x=><div className={s.approvedWarning} key={x.leadId}><strong>{leads.find(lead=>lead.id===x.leadId)?.name||x.leadId}</strong> — {x.reason}</div>)}{captureRecords.map(item=><article className={s.approvedRow+" "+(["invalid_number","number_review","message_review","uncertain"].includes(item.status)?s.approvedRowWarning:"")} key={item.leadId}><div><strong>{leads.find(lead=>lead.id===item.leadId)?.name||item.leadId}</strong><small>{item.chatId}</small></div><span>{({approved:"Aguardando envio",sending:"Enviando",sent:"Enviado",uncertain:"Envio incerto",invalid_number:"Corrigir número",number_review:"Número pendente",message_review:"Revisar mensagem",rejected:"Rejeitado",draft:"Rascunho"})[item.status]||item.status}</span>{["invalid_number","number_review"].includes(item.status)&&<button type="button" disabled={captureBusy} onClick={()=>retryCorrectedCaptureNumber(item.leadId)}>Reenfileirar após corrigir número</button>}<a href={"/crm/"+encodeURIComponent(item.leadId)}>Abrir lead</a></article>)}{!captureRecords.length&&<p>Nenhum lead autorizado ainda.</p>}</section> : view === "today" ? renderToday() : view === "pipeline" ? renderPipeline() : renderList()}
+        {view === "approved" ? renderCaptureQueue() : view === "error" ? renderCaptureQueue(true) : view === "today" ? renderToday() : view === "pipeline" ? renderPipeline() : renderList()}
       </section>
 
       {renderQuickPanel()}
