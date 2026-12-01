@@ -1,3 +1,4 @@
+import {commercialAccountId} from "../../services/whatsapp/accountIdentity.js";
 import {prisma} from "../../lib/prisma.js";
 import styles from "./page.module.css";
 import AnalyzeReply from "../../components/IntelligenceAnalyzeReply/IntelligenceAnalyzeReply.jsx";
@@ -9,7 +10,7 @@ function summarize(rows){
  return {sent,replied,checked,rate:sent?Math.round(replied/sent*1000)/10:0};
 }
 export default async function CommercialIntelligencePage(){
- const sessionId=process.env.OPENWA_SESSION_ID?.trim()||"";
+ const sessionId=commercialAccountId()||"";
  const observations=sessionId?await prisma.outreachObservation.findMany({where:{sessionId},orderBy:{replyAt:"desc"},take:2000}):[];
  const outcomes=sessionId?await prisma.commercialOutcome.findMany({where:{sessionId}}):[];
  const outcomeByContact=new Map(outcomes.map(x=>[x.channel+":"+x.chatId,x]));
