@@ -1,10 +1,12 @@
+import {commercialAccountId,openwaConnectionId} from "../src/services/whatsapp/accountIdentity.js";
+import {hasOtherSessionData} from "../src/services/whatsapp/sessionContinuity.js";
 import { PrismaClient } from "@prisma/client";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
-for(const filename of [".env",".env.local"]){
+for(const filename of [".env.local",".env"]){
  const file=path.join(root,filename);
  if(!fs.existsSync(file))continue;
  for(const line of fs.readFileSync(file,"utf8").split(/\r?\n/)){
@@ -16,14 +18,15 @@ for(const filename of [".env",".env.local"]){
  }
 }
 const prisma=new PrismaClient();
-const sessionId=process.env.OPENWA_SESSION_ID?.trim();
+const sessionId=commercialAccountId();
 const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,"");
 const apiKey=process.env.OPENWA_API_KEY?.trim();
-if(!sessionId||!base||!apiKey)throw Error("Configure OPENWA_SESSION_ID, OPENWA_URL e OPENWA_API_KEY.");
+if(!process.env.OPENWA_SESSION_ID?.trim()||!base||!apiKey)throw Error("Configure OPENWA_SESSION_ID, OPENWA_URL e OPENWA_API_KEY.");
 const intervalMinutes=Math.max(5,Math.min(60,Number(process.env.RECOVERY_MONITOR_MINUTES)||5));
 const refusal=/\b(n[aã]o\s+(temos?|tenho|estamos|estou|queremos|quero)\s+interesse|sem\s+interesse|n[aã]o\s+interessa|pare\s+de\s+(me\s+)?enviar|n[aã]o\s+(me\s+)?mande|remova\s+(meu\s+)?contato)\b/i;
 let stopping=false;
 async function cycle(){
+ if(await hasOtherSessionData(prisma,sessionId)){console.warn('[monitor] Migração de conta pendente.');return;}
  const dispatches=await prisma.recoveryDispatch.findMany({where:{sessionId,status:"sent"},orderBy:{createdAt:"asc"}});
  let checked=0,errors=0,changed=0;
  for(const dispatch of dispatches){
@@ -31,7 +34,7 @@ async function cycle(){
   try{
    const decision=await prisma.recoveryDecision.findUnique({where:{id:dispatch.decisionId}});
    if(!decision?.sentAt||decision.status==="close_approved")continue;
-   const url=new URL(`${base}/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(dispatch.chatId)}/history`);
+   const url=new URL(`${base}/api/sessions/${encodeURIComponent(openwaConnectionId())}/messages/${encodeURIComponent(dispatch.chatId)}/history`);
    url.searchParams.set("limit","100");url.searchParams.set("includeMedia","false");
    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
    let response;
