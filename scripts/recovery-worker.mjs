@@ -1,3 +1,4 @@
+import {isExplicitInvalidRecipient,checkDispatchConnection,requireDispatchConnection,markDispatchAttempt,pauseAgentsAfterUncertain} from "../src/services/whatsapp/dispatchSafety.js";
 import {commercialAccountId,openwaConnectionId} from "../src/services/whatsapp/accountIdentity.js";
 import {hasOtherSessionData} from "../src/services/whatsapp/sessionContinuity.js";
 import fs from "node:fs";
@@ -78,6 +79,7 @@ async function globalState(){
 async function captureOne(){
  if(new Date().getDay()===0)return;
  if(!captureRunning())return;
+ if(!await requireDispatchConnection())return;
  const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();
  if(!sessionId||!base||!key){console.warn("[captação] Configuração OpenWA incompleta; sem envio.");return;}
  const conflict=await prisma.recoveryDispatch.count({where:{sessionId,status:"sending"}});
@@ -141,7 +143,9 @@ async function captureOne(){
    console.error("[captação] Falha antes do envio; revisar mensagem:",error.message);
    return;
   }
+  if(!captureRunning()||!await requireDispatchConnection()){await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"approved"}});return;}
   console.log("[captação] Enviando contato autorizado:",item.leadId);
+  markDispatchAttempt();
   try{
    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
    let response;
@@ -153,7 +157,7 @@ async function captureOne(){
     let detail="";
     try{const payload=await response.json();detail=String(payload?.error?.message||payload?.message||payload?.error||"").slice(0,250)}catch{}
     const failure=new Error("OpenWA HTTP "+response.status+(detail?": "+detail:""));
-    if([400,404,422].includes(response.status)&&/(invalid (?:phone|number|recipient|chat)|(?:number|phone|recipient) (?:is )?(?:invalid|not on whatsapp|does not exist)|not a whatsapp user|wid not found|chat id invalid)/i.test(detail))failure.code="INVALID_DESTINATION";
+    if(isExplicitInvalidRecipient(response.status,detail)&&(await checkDispatchConnection()).ready)failure.code="INVALID_DESTINATION";
     throw failure;
    }
    // Uma resposta HTTP 2xx com erro explícito também não confirma entrega.
@@ -164,7 +168,7 @@ async function captureOne(){
     if(payload&&(payload.success===false||payload.ok===false||payload.error)){
      const reason=String(payload.error?.message||payload.error||payload.message||"Falha no despacho").slice(0,250);
      const err=new Error(reason);
-     if(/(?:invalid|not registered|not on whatsapp|does not exist|not a whatsapp user|wid not found)/i.test(reason))err.code="INVALID_DESTINATION";
+     // Unstructured 2xx errors are ambiguous; do not classify as invalid recipient.
      throw err;
     }
    }
@@ -177,6 +181,7 @@ async function captureOne(){
    const status=invalid?"invalid_number":"uncertain";
    const changed=await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status,errorReason:invalid?"OpenWA confirmou destinatário inválido.":"Resultado do envio incerto; confira o WhatsApp antes de nova tentativa."}}).catch(()=>null);
    if(changed?.count)await syncCaptureStageSafely(item.leadId,status);
+   if(!invalid)pauseAgentsAfterUncertain(e.message);
    console.error(invalid?"[captação] Número inválido confirmado — corrigir CRM:":"[captação] Resultado incerto — não repetir automaticamente:",e.message);
   }
   return;
@@ -185,6 +190,7 @@ async function captureOne(){
 // Disabled unless explicitly opted in. This process never generates or approves messages.
 async function dispatchOne(){
  if(!recoveryRunning()||new Date().getDay()===0)return;
+ if(!await requireDispatchConnection())return;
  const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,"");
  const key=process.env.OPENWA_API_KEY?.trim();
  if(!base||!key){console.error("[envio] OpenWA não configurado.");return}
@@ -221,9 +227,11 @@ async function dispatchOne(){
  if(!schedule.working||schedule.resting)return;
  if(!getRecoveryRest({lastSentAt:shared.latest?.sentAt,lastReplyAt:shared.latestFromRecovery?lastReplyAt:null}).working)return;
  // SQLite updateMany is our atomic claim; never retry sending/uncertain records.
+ if(!recoveryRunning()||!await requireDispatchConnection())return;
  const claimed=await prisma.recoveryDispatch.updateMany({where:{id:candidate.id,status:"reserved"},data:{status:"sending",dayKey:day}});
  if(claimed.count!==1)return;
  console.log("[envio] Mensagem aprovada reservada, destino:",candidate.chatId);
+ markDispatchAttempt();
  try{
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
   let response;
@@ -242,6 +250,7 @@ async function dispatchOne(){
   console.log("[envio] Confirmado:",candidate.chatId);
  }catch(e){
   await prisma.recoveryDispatch.update({where:{id:candidate.id},data:{status:"uncertain"}}).catch(()=>{});
+  pauseAgentsAfterUncertain(e.message);
   console.error("[envio] RESULTADO INCERTO. Envio automático bloqueado até revisão:",e.message);
  }
 }

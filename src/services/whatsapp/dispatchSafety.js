@@ -19,7 +19,10 @@ export function pauseAgentsAfterUncertain(reason){
  }
  console.error("[OpenWA] Agentes pausados por segurança:",String(reason||"Resultado incerto").slice(0,250));
 }
+let lastAttemptAt=0;
+export function markDispatchAttempt(now=Date.now()){lastAttemptAt=now}
 export async function requireDispatchConnection(){
+ if(lastAttemptAt&&Date.now()-lastAttemptAt<30*60*1000){console.log("[OpenWA] Intervalo de 30 minutos após tentativa de envio.");return false;}
  const state=await checkDispatchConnection();
  if(!state.ready){console.warn("[OpenWA] Sem envio; fila preservada:",state.reason);return false}
  return true;

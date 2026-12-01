@@ -1,3 +1,4 @@
+import {requireDispatchConnection,markDispatchAttempt,pauseAgentsAfterUncertain} from "../whatsapp/dispatchSafety.js";
 import {openwaConnectionId} from "../../services/whatsapp/accountIdentity.js";
 import {prisma} from "../../lib/prisma.js";
 import {addBusinessDays,getLiveHistory,evaluateSecondAttempt,dayKey} from "../recovery/secondAttempt.js";
@@ -84,10 +85,12 @@ export async function dispatchCaptureFollowup(sessionId){
    await prisma.captureFollowup.updateMany({where:{id:item.id,status:"approved"},data:{status:assessment.status,reason:assessment.reason}});continue;
   }
   if(!captureRunning()||!getRecoveryRest({lastSentAt:latest}).working||new Date().getDay()===0)return false;
+  if(!await requireDispatchConnection())return false;
   const claimed=await prisma.captureFollowup.updateMany({where:{id:item.id,status:"approved",approvedAt:item.approvedAt},data:{status:"sending",dayKey:dayKey(),checkedAt:new Date()}});
   if(!claimed.count)continue;
   const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();
   if(!base||!key){await prisma.captureFollowup.update({where:{id:item.id},data:{status:"approved",dayKey:null}});return false;}
+  markDispatchAttempt();
   try{
    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),25000);let res;
    try{res=await fetch(base+"/api/sessions/"+encodeURIComponent(openwaConnectionId())+"/messages/send-text",{method:"POST",headers:{"X-API-Key":key,"Idempotency-Key":"capture-followup-"+item.id,"Content-Type":"application/json"},body:JSON.stringify({chatId:item.chatId,text:item.messageText,linkPreview:false}),signal:controller.signal,cache:"no-store"})}finally{clearTimeout(timeout)}
@@ -95,6 +98,7 @@ export async function dispatchCaptureFollowup(sessionId){
    await prisma.captureFollowup.update({where:{id:item.id},data:{status:"sent",sentAt:new Date(),lastError:""}});
    console.log("[captação acompanhamento] Segunda tentativa enviada:",item.leadId);
   }catch(error){
+   pauseAgentsAfterUncertain(error.message);
    await prisma.captureFollowup.update({where:{id:item.id},data:{status:"uncertain",lastError:String(error.message||error).slice(0,250)}});
    console.error("[captação acompanhamento] Resultado incerto. Não repetir:",error.message);
   }
