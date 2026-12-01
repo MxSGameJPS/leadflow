@@ -28,7 +28,7 @@ export async function authorizeCaptureBatch({sessionId,leadIds}){
    lead=await getLead(leadId);
    if(!lead)throw Error("Lead não encontrado.");
    existing=await prisma.captureApproval.findUnique({where:{leadId}});
-   if(existing&&(existing.sessionId!==sessionId||existing.status!=="approval_error"))throw Error("Lead já possui registro na Captação ("+existing.status+").");
+   if(existing&&(existing.sessionId!==sessionId||!["approval_error","message_review"].includes(existing.status)))throw Error("Lead já possui registro na Captação ("+existing.status+").");
    if(blockedStages.has(lead.stage))throw new CaptureRejection("Etapa comercial já iniciada ou encerrada.");
    const workspace=await getLeadWorkspace(leadId);
    if(workspace.lastContactAt||Number(workspace.contactCount||0)>0)throw new CaptureRejection("Contato anterior registrado no CRM; revisar antes de classificar como primeiro contato.");
@@ -37,7 +37,7 @@ export async function authorizeCaptureBatch({sessionId,leadIds}){
    if(!phone){
     const variant=captureApproachForLead(lead,{blackFriday});
     const data={sessionId,chatId:"pending:"+leadId,status:"number_review",messageText:buildCaptureMessage(lead,variant),approachVariant:"auto_"+variant,approvedAt:new Date(),errorReason:"Sem telefone válido. Corrija a ficha e reenfileire na aba Erro."};
-    if(existing){const changed=await prisma.captureApproval.updateMany({where:{id:existing.id,status:"approval_error"},data});if(changed.count!==1)throw Error("Situação alterada; atualize a tela.");}else await prisma.captureApproval.create({data:{leadId,...data}});
+    if(existing){const changed=await prisma.captureApproval.updateMany({where:{id:existing.id,status:existing.status},data});if(changed.count!==1)throw Error("Situação alterada; atualize a tela.");}else await prisma.captureApproval.create({data:{leadId,...data}});
     await syncCaptureStageSafely(leadId,"number_review");
     results.push({leadId,name:lead.name,status:"review",reason:"Sem telefone válido: corrija a ficha e reenfileire na aba Erro."});
     continue;
@@ -55,7 +55,7 @@ export async function authorizeCaptureBatch({sessionId,leadIds}){
    const message=buildCaptureMessage(lead,variant);
    if(message.length<20||message.length>2000)throw new CaptureRejection("Mensagem de abordagem inválida.");
    const data={sessionId,chatId,status:"approved",messageText:message,approachVariant:"auto_"+variant,approvedAt:new Date(),errorReason:""};
-   if(existing){const changed=await prisma.captureApproval.updateMany({where:{id:existing.id,status:"approval_error"},data});if(changed.count!==1)throw Error("Situação alterada; atualize a tela.");}else await prisma.captureApproval.create({data:{leadId,...data}});
+   if(existing){const changed=await prisma.captureApproval.updateMany({where:{id:existing.id,status:existing.status},data});if(changed.count!==1)throw Error("Situação alterada; atualize a tela.");}else await prisma.captureApproval.create({data:{leadId,...data}});
    await syncCaptureStageSafely(leadId,"approved");
    results.push({leadId,name:lead.name,status:"approved",reason:"Contato autorizado e mensagem contextual preparada."});
   }catch(error){
@@ -63,7 +63,7 @@ export async function authorizeCaptureBatch({sessionId,leadIds}){
    if(lead&&error instanceof CaptureRejection){
     try{
      const data={sessionId,chatId:"pending:"+leadId,status:"approval_error",errorReason:reason};
-     if(existing){const changed=await prisma.captureApproval.updateMany({where:{id:existing.id,status:"approval_error"},data});if(changed.count!==1)throw Error("Situação alterada; atualize a tela.");}else await prisma.captureApproval.create({data:{leadId,...data}});
+     if(existing){const changed=await prisma.captureApproval.updateMany({where:{id:existing.id,status:existing.status},data});if(changed.count!==1)throw Error("Situação alterada; atualize a tela.");}else await prisma.captureApproval.create({data:{leadId,...data}});
      await syncCaptureStageSafely(leadId,"approval_error");
     }catch(persistError){console.error("[captação] Erro não persistido:",leadId,persistError.message)}
    }
