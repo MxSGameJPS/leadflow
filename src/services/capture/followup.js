@@ -1,3 +1,4 @@
+import {openwaConnectionId} from "../../services/whatsapp/accountIdentity.js";
 import {prisma} from "../../lib/prisma.js";
 import {addBusinessDays,getLiveHistory,evaluateSecondAttempt,dayKey} from "../recovery/secondAttempt.js";
 import {captureRunning} from "./dispatchControl.js";
@@ -89,7 +90,7 @@ export async function dispatchCaptureFollowup(sessionId){
   if(!base||!key){await prisma.captureFollowup.update({where:{id:item.id},data:{status:"approved",dayKey:null}});return false;}
   try{
    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),25000);let res;
-   try{res=await fetch(base+"/api/sessions/"+encodeURIComponent(sessionId)+"/messages/send-text",{method:"POST",headers:{"X-API-Key":key,"Idempotency-Key":"capture-followup-"+item.id,"Content-Type":"application/json"},body:JSON.stringify({chatId:item.chatId,text:item.messageText,linkPreview:false}),signal:controller.signal,cache:"no-store"})}finally{clearTimeout(timeout)}
+   try{res=await fetch(base+"/api/sessions/"+encodeURIComponent(openwaConnectionId())+"/messages/send-text",{method:"POST",headers:{"X-API-Key":key,"Idempotency-Key":"capture-followup-"+item.id,"Content-Type":"application/json"},body:JSON.stringify({chatId:item.chatId,text:item.messageText,linkPreview:false}),signal:controller.signal,cache:"no-store"})}finally{clearTimeout(timeout)}
    if(!res.ok)throw Error("OpenWA HTTP "+res.status);
    await prisma.captureFollowup.update({where:{id:item.id},data:{status:"sent",sentAt:new Date(),lastError:""}});
    console.log("[captação acompanhamento] Segunda tentativa enviada:",item.leadId);

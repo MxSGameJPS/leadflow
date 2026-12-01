@@ -1,3 +1,4 @@
+import {commercialAccountId} from "../../../services/whatsapp/accountIdentity.js";
 import { listLeads } from "../../../repositories/leadRepository.js";
 import { loadWhatsAppInbox } from "../../../services/whatsapp/openwaInbox.js";
 import { listManualLinks } from "../../../services/whatsapp/manualLinks.js";
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
 export default async function ConversationsPage() {
   const leads = await listLeads();
   const inbox = await loadWhatsAppInbox(leads);
-  const [manual, decisions, dispatches] = await Promise.all([listManualLinks(process.env.OPENWA_SESSION_ID),listRecoveryDecisions(process.env.OPENWA_SESSION_ID),prisma.recoveryDispatch.findMany({where:{sessionId:process.env.OPENWA_SESSION_ID||""},select:{chatId:true,status:true}})]);
+  const [manual, decisions, dispatches] = await Promise.all([listManualLinks(commercialAccountId()),listRecoveryDecisions(commercialAccountId()),prisma.recoveryDispatch.findMany({where:{sessionId:commercialAccountId()||""},select:{chatId:true,status:true}})]);
   const dispatchByChat = new Map(dispatches.map(item=>[item.chatId,item.status]));
   const decisionsByChat = new Map(decisions.map(item => [item.chatId, {status:item.status,reason:item.reason,messageText:item.messageText,consentConfirmed:item.consentConfirmed}]));
   const byChat = new Map(manual.map(item => [item.chatId, item.leadId]));

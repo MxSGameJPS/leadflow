@@ -1,3 +1,4 @@
+import {commercialAccountId} from "../../services/whatsapp/accountIdentity.js";
 import {prisma} from "../../lib/prisma.js";
 import {listLeads} from "../../repositories/leadRepository.js";
 import CaptureControl from "../../components/CaptureControl/CaptureControl.jsx";
@@ -10,7 +11,7 @@ import {captureNextStep,summarizeCapturePerformance} from "../../services/captur
 import s from "./page.module.css";
 export const dynamic="force-dynamic";
 export default async function Page(){
- const sessionId=process.env.OPENWA_SESSION_ID||"";
+ const sessionId=commercialAccountId()||"";
  const [approvals,leads,observations,outcomes]=await Promise.all([
   prisma.captureApproval.findMany({where:{sessionId},orderBy:[{approvedAt:"asc"},{createdAt:"asc"}]}),
   listLeads(),

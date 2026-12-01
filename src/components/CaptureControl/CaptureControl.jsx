@@ -41,9 +41,10 @@ export default function CaptureControl(){
   }catch(e){setError(e.message)}finally{setBusy(false)}
  }
  return <section className={s.panel}>
-  <div><strong>Agente de Captação</strong><p>{state?.running?"Ativo — aguardando o próximo ciclo permitido pelo worker.":"Pausado — nenhum novo envio de Captação será iniciado."}</p>
+  <div><strong>Agente de Captação</strong><p>{state?.sessionMigrationRequired?"Bloqueado — histórico de outra sessão precisa ser integrado à conta permanente.":state?.running?"Ativo — aguardando o próximo ciclo permitido pelo worker.":"Pausado — nenhum novo envio de Captação será iniciado."}</p>
   <div className={s.campaign}><strong>Operação Black Friday · R$ 500</strong><p>{state?.campaign?.active?"ATIVA — novas aprovações com prévia gratuita e prioridade no envio.":"DESATIVADA — abordagem padrão."}</p><small>Página profissional, SEO avançado, apoio na presença no Google e Waze, hospedagem gratuita e 30 dias de suporte. Vigência técnica: novembro de 2026.</small><p>{state?.campaignApproved??0} aprovado(s) da campanha · {state?.campaignSent??0} enviado(s) com confirmação.</p></div>
   <small>Captação: {state?.running?"ligada":"desligada"} · Recuperação: {state?.recoveryRunning?"ligada":"desligada"} · 08h–18h, segunda a sábado · domingo sem envio automático · Captação até {state?.captureDailyLimit??20}/dia (inclui follow-ups) · Recuperação até 10/dia · intervalo de 30 min</small>
+  {state?.sessionMigrationRequired&&<p role="alert" className={s.error}>Há registros de sessões antigas. Nenhum envio automático será iniciado. Encerre o LeadFlow e execute npm run whatsapp:account para consultar e migrar a fila sem perder histórico.</p>}
   {state?.sundayBlocked&&<p role="status">Hoje é domingo: ambos os agentes ficam impedidos de enviar, mesmo se a chave estiver ligada. O painel continua disponível.</p>}
   {state&&<p>{state.approved} aprovado(s) aguardando · {state.sent} enviado(s) · {state.uncertain} em andamento/incerto(s)</p>}
   {state&&<p role="status">Cota da Captação hoje: <strong>{state.captureQuotaUsed}/{state.captureDailyLimit}</strong> ocupadas · {state.captureConfirmedToday} confirmadas · {state.captureRemaining} disponíveis (inclui envios incertos).</p>}
@@ -52,8 +53,8 @@ export default function CaptureControl(){
   {error&&<p role="alert" className={s.error}>{error}</p>}</div>
   <div className={s.controls}>
    <button type="button" className={state?.campaign?.active?s.campaignOn:s.campaignButton} onClick={toggleCampaign} disabled={busy||!state||(!state?.campaign?.available&&!state?.campaign?.active)}>{busy?"Atualizando...":state?.campaign?.active?"Desativar Black Friday":"Ativar Black Friday"}</button>
-   <button type="button" onClick={()=>toggle("capture")} disabled={busy||!state}>{busy?"Atualizando...":state?.running?"Pausar Captação":"Iniciar Captação"}</button>
-   <button type="button" onClick={()=>toggle("recovery")} disabled={busy||!state}>{busy?"Atualizando...":state?.recoveryRunning?"Pausar Recuperação":"Iniciar Recuperação"}</button>
+   <button type="button" onClick={()=>toggle("capture")} disabled={busy||!state||(state.sessionMigrationRequired&&!state.running)}>{busy?"Atualizando...":state?.running?"Pausar Captação":"Iniciar Captação"}</button>
+   <button type="button" onClick={()=>toggle("recovery")} disabled={busy||!state||(state.sessionMigrationRequired&&!state.recoveryRunning)}>{busy?"Atualizando...":state?.recoveryRunning?"Pausar Recuperação":"Iniciar Recuperação"}</button>
   </div>
  </section>;
 }

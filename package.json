@@ -7,6 +7,8 @@
     "clean:next": "node scripts/clean-next.mjs",
     "dev": "node scripts/dev-with-recovery.mjs",
     "recovery:monitor": "node scripts/recovery-monitor.mjs",
+    "whatsapp:account": "node scripts/whatsapp-account.mjs",
+    "test:whatsapp-account": "node --test tests/whatsapp-account.test.mjs",
     "dev:fast": "next dev",
     "build": "next build",
     "start": "next start",
@@ -38,7 +40,7 @@
     "test:site-variants": "node tests/site-variants.test.mjs",
     "test:crm": "node tests/crm-folders.test.mjs",
     "test:search": "node tests/search-results.test.mjs",
-    "test:capture": "node --test tests/capture-priority.test.mjs tests/capture-commercial.test.mjs tests/capture-bulk.test.mjs tests/capture-campaign-preparation.test.mjs tests/capture-daily-quota.test.mjs tests/capture-crm-status.test.mjs",
+    "test:capture": "node --test tests/capture-priority.test.mjs tests/capture-commercial.test.mjs tests/capture-bulk.test.mjs tests/capture-campaign-preparation.test.mjs tests/capture-daily-quota.test.mjs tests/capture-crm-status.test.mjs && npm run test:whatsapp-account",
     "test:recovery-interval": "node --test tests/recovery-minimum-interval.test.mjs"
   },
   "dependencies": {

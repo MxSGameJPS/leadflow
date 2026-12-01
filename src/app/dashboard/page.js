@@ -1,3 +1,4 @@
+import {commercialAccountId} from "../../services/whatsapp/accountIdentity.js";
 import { listLeads, stats as getStats } from "../../repositories/leadRepository.js";
 import { prisma } from "../../lib/prisma.js";
 import {CAPTURE_DAILY_LIMIT,getCaptureDailyUsage} from "../../services/capture/dailyQuota.js";
@@ -16,7 +17,7 @@ function hasWhatsappAvailable(lead) {
 export default async function DashboardPage() {
   let s = null, leads = [], err = null, operations = null;
   try {
-    const sessionId=process.env.OPENWA_SESSION_ID?.trim()||"";
+    const sessionId=commercialAccountId()||"";
     const now=new Date();
     const dayKey=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
     [s,leads,operations]=await Promise.all([

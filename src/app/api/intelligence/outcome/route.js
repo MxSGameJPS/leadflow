@@ -1,3 +1,4 @@
+import {commercialAccountId} from "../../../../services/whatsapp/accountIdentity.js";
 import {NextResponse} from "next/server";
 import {prisma} from "../../../../lib/prisma.js";
 export const runtime="nodejs";
@@ -7,7 +8,7 @@ export async function POST(request){
  if(process.env.NODE_ENV==="production")return fail("Recurso disponível apenas no ambiente local.",403);
  try{
   const {observationId,stage,meetingAt,proposalAmount,contractAmount,lossReason,notes}=await request.json();
-  const sessionId=process.env.OPENWA_SESSION_ID?.trim();
+  const sessionId=commercialAccountId();
   if(!sessionId||typeof observationId!=="string"||!stages.includes(stage))return fail("Dados inválidos.");
   const observation=await prisma.outreachObservation.findFirst({where:{id:observationId,sessionId}});
   if(!observation)return fail("Contato monitorado não encontrado.",404);

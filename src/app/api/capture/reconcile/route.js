@@ -1,3 +1,4 @@
+import {commercialAccountId} from "../../../../services/whatsapp/accountIdentity.js";
 import {NextResponse} from "next/server";
 import {prisma} from "../../../../lib/prisma.js";
 import {syncCaptureStageSafely} from "../../../../services/capture/crmSync.js";
@@ -10,7 +11,7 @@ export async function POST(request){
   if(typeof id!=="string"||id.length>128)return err("Registro inválido.");
   if(!["confirmed_sent","confirmed_not_sent"].includes(action))return err("Ação inválida.");
   if(confirmation!=="CONFERI NO WHATSAPP")return err("Confirme a conferência no WhatsApp.");
-  const sessionId=process.env.OPENWA_SESSION_ID?.trim();
+  const sessionId=commercialAccountId();
   if(!sessionId)return err("Sessão não configurada.");
   const attempt=await prisma.captureApproval.findFirst({where:{id,sessionId,status:"uncertain"}});
   if(!attempt)return err("Nenhuma tentativa incerta encontrada.",409);

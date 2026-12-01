@@ -1,3 +1,4 @@
+import {hasOtherSessionData} from "../whatsapp/sessionContinuity.js";
 import {prisma} from "../../lib/prisma.js";
 import {listLeads,getLead} from "../../repositories/leadRepository.js";
 import {getLeadWorkspace,appendLeadActivity} from "../workspaces/leadWorkspaceStore.js";
@@ -83,6 +84,7 @@ export async function previewCaptureCampaign({sessionId}){
 }
 export async function commitCaptureCampaign({sessionId,items,confirmation}){
  if(!sessionId)throw Error("Sessão OpenWA não configurada.");
+ if(await hasOtherSessionData(prisma,sessionId))throw Error("Migração da conta pendente.");
  if(confirmation!==CAMPAIGN_CONFIRMATION)throw Error("Confirme explicitamente a revisão de mensagens e destinatários.");
  if(!Array.isArray(items)||items.length<1||items.length>CAMPAIGN_BATCH_LIMIT)throw Error("Selecione de 1 a 10 contatos.");
  if(new Set(items.map(x=>x?.leadId)).size!==items.length)throw Error("Não envie contatos duplicados.");

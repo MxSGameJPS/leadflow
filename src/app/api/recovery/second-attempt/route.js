@@ -1,10 +1,11 @@
+import {commercialAccountId} from "../../../../services/whatsapp/accountIdentity.js";
 import {NextResponse} from "next/server";
 import {prisma} from "../../../../lib/prisma.js";
 import {inspectSecondAttempt,approveSecondAttempt,validChat} from "../../../../services/recovery/secondAttempt.js";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
 const fail=(error,status=400)=>NextResponse.json({error},{status});
-const context=()=>({sessionId:process.env.OPENWA_SESSION_ID?.trim()});
+const context=()=>({sessionId:commercialAccountId()});
 export async function GET(){
  if(process.env.NODE_ENV==="production")return fail("Somente ambiente local.",403);
  const {sessionId}=context();if(!sessionId)return fail("Sessão WhatsApp não configurada.");

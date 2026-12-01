@@ -1,10 +1,11 @@
+import {commercialAccountId,openwaConnectionId} from "../../../../services/whatsapp/accountIdentity.js";
 import { NextResponse } from "next/server";
 import { prisma } from "../../../../lib/prisma.js";
 export const runtime="nodejs";
 const refusal=/\b(n[aã]o\s+(temos?|tenho|estamos|estou|queremos|quero)\s+interesse|sem\s+interesse|n[aã]o\s+interessa|pare\s+de\s+(me\s+)?enviar|n[aã]o\s+(me\s+)?mande|remova\s+(meu\s+)?contato)\b/i;
 export async function GET(request){
  if(process.env.NODE_ENV==="production")return NextResponse.json({error:"Acompanhamento disponível somente no ambiente local."},{status:403});
- const sessionId=process.env.OPENWA_SESSION_ID?.trim();
+ const sessionId=commercialAccountId();
  const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,"");
  const key=process.env.OPENWA_API_KEY?.trim();
  const chatId=new URL(request.url).searchParams.get("chatId")||"";
@@ -15,7 +16,7 @@ export async function GET(request){
  if(!decision?.sentAt)return NextResponse.json({error:"Registro do envio ainda não confirmado."},{status:400});
  const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),20000);
  try{
-  const url=new URL(`${base}/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(chatId)}/history`);
+  const url=new URL(`${base}/api/sessions/${encodeURIComponent(openwaConnectionId())}/messages/${encodeURIComponent(chatId)}/history`);
   url.searchParams.set("limit","100");url.searchParams.set("includeMedia","false");
   const response=await fetch(url,{headers:{"X-API-Key":key,Accept:"application/json"},cache:"no-store",signal:abort.signal});
   if(!response.ok)throw Error("Consulta ao vivo indisponível (HTTP "+response.status+").");

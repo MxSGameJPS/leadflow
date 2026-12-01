@@ -1,3 +1,4 @@
+import {openwaConnectionId} from "../../services/whatsapp/accountIdentity.js";
 import {prisma} from "../../lib/prisma.js";
 import {getLiveHistory,evaluateSecondAttempt,dayKey} from "./secondAttempt.js";
 import {getRecoveryRest} from "./workSchedule.js";
@@ -44,7 +45,7 @@ export async function dispatchSecondAttempt({sessionId,lastSentAt,lastReplyAt}){
   try{
    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
    let response;
-   try{response=await fetch(base+"/api/sessions/"+encodeURIComponent(sessionId)+"/messages/send-text",{method:"POST",headers:{"X-API-Key":key,"Idempotency-Key":"recovery-second-"+item.id,"Content-Type":"application/json"},body:JSON.stringify({chatId:item.chatId,text:item.messageText,linkPreview:false}),signal:controller.signal,cache:"no-store"})}finally{clearTimeout(timer)}
+   try{response=await fetch(base+"/api/sessions/"+encodeURIComponent(openwaConnectionId())+"/messages/send-text",{method:"POST",headers:{"X-API-Key":key,"Idempotency-Key":"recovery-second-"+item.id,"Content-Type":"application/json"},body:JSON.stringify({chatId:item.chatId,text:item.messageText,linkPreview:false}),signal:controller.signal,cache:"no-store"})}finally{clearTimeout(timer)}
    if(!response.ok)throw Error("OpenWA HTTP "+response.status);
    await prisma.recoverySecondAttempt.update({where:{id:item.id},data:{status:"sent",sentAt:new Date(),lastError:""}});
    console.log("[recuperação 2ª] Envio confirmado:",item.chatId);

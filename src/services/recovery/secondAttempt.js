@@ -1,3 +1,4 @@
+import {openwaConnectionId} from "../../services/whatsapp/accountIdentity.js";
 import {prisma} from "../../lib/prisma.js";
 
 export const SECOND_ATTEMPT_WAIT_DAYS=5;
@@ -12,7 +13,7 @@ function refusal(text){return /(?:n[aã]o\s+(?:tenho|temos|quero|queremos)\s+int
 export async function getLiveHistory(sessionId,chatId){
  const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();
  if(!base||!key)throw Error("OpenWA não configurado.");
- const url=new URL(base+"/api/sessions/"+encodeURIComponent(sessionId)+"/messages/"+encodeURIComponent(chatId)+"/history");
+ const url=new URL(base+"/api/sessions/"+encodeURIComponent(openwaConnectionId())+"/messages/"+encodeURIComponent(chatId)+"/history");
  url.searchParams.set("limit","100");url.searchParams.set("includeMedia","false");
  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),12000);
  try{

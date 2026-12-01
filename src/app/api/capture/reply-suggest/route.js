@@ -1,3 +1,4 @@
+import {commercialAccountId} from "../../../../services/whatsapp/accountIdentity.js";
 import {NextResponse} from "next/server";
 import {prisma} from "../../../../lib/prisma.js";
 import {generateResilientWithDefaultProvider} from "../../../../services/ai/providerService.js";
@@ -5,7 +6,7 @@ export const runtime="nodejs";
 export async function POST(request){
  if(process.env.NODE_ENV==="production")return NextResponse.json({error:"Recurso apenas local."},{status:403});
  try{
-  const {observationId}=await request.json(),sessionId=process.env.OPENWA_SESSION_ID?.trim();
+  const {observationId}=await request.json(),sessionId=commercialAccountId();
   if(!sessionId||typeof observationId!=="string"||observationId.length>128)return NextResponse.json({error:"Identificador inválido."},{status:400});
   const observation=await prisma.outreachObservation.findFirst({where:{id:observationId,sessionId,channel:"capture",status:"replied"}});
   if(!observation?.evidence?.trim()||!observation.replyAt||observation.lastError)return NextResponse.json({error:"Resposta real e recente precisa ser verificada antes da sugestão."},{status:409});

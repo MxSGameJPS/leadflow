@@ -1,3 +1,5 @@
+import {commercialAccountId,openwaConnectionId} from "../src/services/whatsapp/accountIdentity.js";
+import {hasOtherSessionData} from "../src/services/whatsapp/sessionContinuity.js";
 import fs from "node:fs";
 import {pollOutreachReplies} from "../src/services/intelligence/outreach.js";
 import {publishScheduledSocialPosts} from "../src/services/social/publisher.js";
@@ -19,7 +21,7 @@ import {getLead,moveStage} from "../src/repositories/leadRepository.js";
 import {getLeadWorkspace} from "../src/services/workspaces/leadWorkspaceStore.js";
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
-for(const name of [".env",".env.local"]){
+for(const name of [".env.local",".env"]){
  const filename=path.join(root,name);if(!fs.existsSync(filename))continue;
  for(const line of fs.readFileSync(filename,"utf8").split(/\r?\n/)){
   const match=line.match(/^\s*([A-Za-z_][\w]*)\s*=\s*(.*)\s*$/);
@@ -30,7 +32,7 @@ for(const name of [".env",".env.local"]){
  }
 }
 const prisma=new PrismaClient();
-const sessionId=process.env.OPENWA_SESSION_ID?.trim();
+const sessionId=commercialAccountId();
 const lock=path.join(root,".recovery-worker.lock");
 let lockFd;
 try{
@@ -143,7 +145,7 @@ async function captureOne(){
   try{
    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
    let response;
-   try{response=await fetch(base+"/api/sessions/"+encodeURIComponent(sessionId)+"/messages/send-text",{
+   try{response=await fetch(base+"/api/sessions/"+encodeURIComponent(openwaConnectionId())+"/messages/send-text",{
     method:"POST",headers:{"X-API-Key":key,"Idempotency-Key":"capture-"+item.id+"-"+new Date(item.approvedAt).getTime(),"Content-Type":"application/json"},
     body:JSON.stringify({chatId:item.chatId,text:outgoingText,linkPreview:false}),signal:controller.signal,cache:"no-store"
    });}finally{clearTimeout(timer)}
@@ -226,7 +228,7 @@ async function dispatchOne(){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
   let response;
   try{
-   response=await fetch(`${base}/api/sessions/${encodeURIComponent(sessionId)}/messages/send-text`,{
+   response=await fetch(`${base}/api/sessions/${encodeURIComponent(openwaConnectionId())}/messages/send-text`,{
     method:"POST",headers:{"X-API-Key":key,"Idempotency-Key":candidate.id,"Content-Type":"application/json"},
     body:JSON.stringify({chatId:candidate.chatId,text:candidate.messageSnapshot,linkPreview:false}),signal:controller.signal,cache:"no-store"
    });
@@ -247,7 +249,7 @@ async function dispatchOne(){
 async function findLatestLiveReply(chatId,sentAt){
  const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();
  if(!base||!key)return null;
- const url=new URL(`${base}/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(chatId)}/history`);
+ const url=new URL(`${base}/api/sessions/${encodeURIComponent(openwaConnectionId())}/messages/${encodeURIComponent(chatId)}/history`);
  url.searchParams.set("limit","100");url.searchParams.set("includeMedia","false");
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
  try{
@@ -274,6 +276,8 @@ async function check(){
   lastWeeklyCheck=Date.now();
   try{await checkScheduledSocialWeeklyAnalysis()}catch(e){console.error("[social] Relatório semanal não gerado; nova tentativa mais tarde:",e.message)}
  }
+ if(!process.env.OPENWA_SESSION_ID?.trim()){console.log("[expediente] OPENWA_SESSION_ID ausente.");return;}
+ if(await hasOtherSessionData(prisma,sessionId)){console.warn("[expediente] Histórico de sessões antigas encontrado. Envios bloqueados até migração da conta: npm run whatsapp:account");return;}
  if(sessionId&&Date.now()-lastOutreachScan>5*60*1000){
   lastOutreachScan=Date.now();
   try{const result=await pollOutreachReplies({sessionId,limit:5});console.log("[inteligência] Monitoramento de respostas:",JSON.stringify(result));}

@@ -1,3 +1,4 @@
+import {commercialAccountId} from "./accountIdentity.js";
 /**
  * OpenWA transport adapter. No WhatsApp sends are performed by this module.
  * Configuration is server-only; never expose API key to client bundles.
@@ -33,7 +34,7 @@ export async function getOpenWAStatus() {
     if (!response.ok) return { configured: true, connected: false, message: `OpenWA retornou HTTP ${response.status}.` };
     const session = await response.json();
     const state = String(session.status ?? session.data?.status ?? "unknown").toLowerCase();
-    return { configured: true, connected: ["connected", "ready", "authenticated"].includes(state), status: state, sessionId: settings.sessionId };
+    return { configured: true, connected: ["connected", "ready", "authenticated"].includes(state), status: state, sessionId: settings.sessionId, accountId: commercialAccountId() };
   } catch {
     return { configured: true, connected: false, message: "Não foi possível consultar a sessão OpenWA." };
   } finally { clearTimeout(timeout); }

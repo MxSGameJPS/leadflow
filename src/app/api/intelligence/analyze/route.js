@@ -1,3 +1,4 @@
+import {commercialAccountId} from "../../../../services/whatsapp/accountIdentity.js";
 import {NextResponse} from "next/server";
 import {prisma} from "../../../../lib/prisma.js";
 import {generateResilientWithDefaultProvider} from "../../../../services/ai/providerService.js";
@@ -8,7 +9,7 @@ export async function POST(request){
  try{
   const {id}=await request.json();
   if(typeof id!=="string"||id.length>128)return NextResponse.json({error:"Identificador inválido."},{status:400});
-  const sessionId=process.env.OPENWA_SESSION_ID?.trim();
+  const sessionId=commercialAccountId();
   if(!sessionId)return NextResponse.json({error:"OpenWA sem sessão configurada."},{status:400});
   const item=await prisma.outreachObservation.findFirst({where:{id,sessionId,status:"replied"}});
   if(!item||!item.evidence.trim()||!item.replyAt)return NextResponse.json({error:"Sem resposta textual verificada para análise."},{status:409});

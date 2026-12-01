@@ -1,3 +1,4 @@
+import {openwaConnectionId} from "../../services/whatsapp/accountIdentity.js";
 import {prisma} from "../../lib/prisma.js";
 
 // Indicadores conservadores: só atribuir uma objeção quando ela foi escrita pelo contato.
@@ -40,7 +41,7 @@ export async function pollOutreachReplies({sessionId,limit=8}={}){
   let data;
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
   try{
-   const url=new URL(base+"/api/sessions/"+encodeURIComponent(sessionId)+"/messages/"+encodeURIComponent(target.chatId)+"/history");
+   const url=new URL(base+"/api/sessions/"+encodeURIComponent(openwaConnectionId())+"/messages/"+encodeURIComponent(target.chatId)+"/history");
    url.searchParams.set("limit","100");url.searchParams.set("includeMedia","false");
    const res=await fetch(url,{headers:{"X-API-Key":key,Accept:"application/json"},signal:controller.signal,cache:"no-store"});
    if(!res.ok)throw Error("OpenWA HTTP "+res.status);

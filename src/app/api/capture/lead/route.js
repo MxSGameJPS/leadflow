@@ -1,3 +1,5 @@
+import {hasOtherSessionData} from "../../../../services/whatsapp/sessionContinuity.js";
+import {commercialAccountId} from "../../../../services/whatsapp/accountIdentity.js";
 import {NextResponse} from "next/server";
 import {prisma} from "../../../../lib/prisma.js";
 import {getLead,updateLead} from "../../../../repositories/leadRepository.js";
@@ -21,13 +23,14 @@ export async function GET(request){
 export async function POST(request){
  if(process.env.NODE_ENV==="production")return NextResponse.json({error:"Somente ambiente local."},{status:403});
  try{
+  if(await hasOtherSessionData(prisma,commercialAccountId()))return NextResponse.json({error:"Migre o histórico da sessão antiga antes de modificar autorizações."},{status:409});
   const {leadId,action,messageText,confirmed,whatsapp,approachVariant}=await request.json();
   const lead=await getLead(leadId);
   if(!lead)return invalid("Lead não encontrado.");
   const proposed=String(whatsapp||lead.whatsapp||lead.phone||"").trim();
   const phone=normalizeWhatsapp(proposed);
   if(!phone)return invalid("Não encontrei telefone brasileiro válido para o lead. Informe ou corrija o WhatsApp antes de aprovar.");
-  const sessionId=process.env.OPENWA_SESSION_ID?.trim();
+  const sessionId=commercialAccountId();
   if(!sessionId)return invalid("Configure a sessão OpenWA.");
   const existing=await prisma.captureApproval.findUnique({where:{leadId}});
   if(existing?.status==="sent"||existing?.status==="sending"||existing?.status==="uncertain")return NextResponse.json({error:"Contato já enviado ou com situação incerta; bloqueado."},{status:409});

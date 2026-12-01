@@ -1,3 +1,4 @@
+import {commercialAccountId} from "../../../../../services/whatsapp/accountIdentity.js";
 import {NextResponse} from "next/server";
 import {prisma} from "../../../../../lib/prisma.js";
 import {generateResilientWithDefaultProvider} from "../../../../../services/ai/providerService.js";
@@ -5,7 +6,7 @@ export const runtime="nodejs";
 export async function POST(request){
  if(process.env.NODE_ENV==="production")return NextResponse.json({error:"Somente ambiente local."},{status:403});
  try{
-  const {leadId}=await request.json(),sessionId=process.env.OPENWA_SESSION_ID?.trim();
+  const {leadId}=await request.json(),sessionId=commercialAccountId();
   if(!sessionId||typeof leadId!=="string")return NextResponse.json({error:"Lead inválido."},{status:400});
   const followup=await prisma.captureFollowup.findFirst({where:{sessionId,leadId,status:"review"}});
   if(!followup)return NextResponse.json({error:"Avaliação do histórico ainda não está elegível."},{status:409});

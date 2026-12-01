@@ -1,10 +1,11 @@
+import {commercialAccountId,openwaConnectionId} from "../../../../services/whatsapp/accountIdentity.js";
 import { NextResponse } from "next/server";
 import { prisma } from "../../../../lib/prisma.js";
 import { auditConversation } from "../../../../services/recovery/historyAudit.js";
 export const runtime="nodejs";
 export async function GET(request){
  if(process.env.NODE_ENV==="production")return NextResponse.json({error:"Auditoria disponível somente na instalação local de desenvolvimento."},{status:403});
- const sessionId=process.env.OPENWA_SESSION_ID?.trim();
+ const sessionId=commercialAccountId();
  const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,"");
  const key=process.env.OPENWA_API_KEY?.trim();
  const chatId=new URL(request.url).searchParams.get("chatId")||"";
@@ -14,7 +15,7 @@ export async function GET(request){
  const abort=new AbortController();const timer=setTimeout(()=>abort.abort(),20000);
  try{
   const headers={"X-API-Key":key,Accept:"application/json"};
-  const liveUrl=new URL(`${base}/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(chatId)}/history`);
+  const liveUrl=new URL(`${base}/api/sessions/${encodeURIComponent(openwaConnectionId())}/messages/${encodeURIComponent(chatId)}/history`);
   liveUrl.searchParams.set("limit","100");
   liveUrl.searchParams.set("includeMedia","false");
   let messages=[],total=0,source="";
@@ -26,7 +27,7 @@ export async function GET(request){
     total=messages.length;
     source="Histórico ao vivo do WhatsApp, limitado às 100 mensagens recentes.";
   }else{
-    const url=new URL(`${base}/api/sessions/${encodeURIComponent(sessionId)}/messages`);
+    const url=new URL(`${base}/api/sessions/${encodeURIComponent(openwaConnectionId())}/messages`);
     url.searchParams.set("chatId",chatId);url.searchParams.set("limit","100");url.searchParams.set("offset","0");url.searchParams.set("inlineMedia","false");
     const response=await fetch(url,{headers,cache:"no-store",signal:abort.signal});
     if(!response.ok)throw Error(`Histórico ao vivo HTTP ${live.status}; arquivo local HTTP ${response.status}`);

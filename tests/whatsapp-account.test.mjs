@@ -1,0 +1,98 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {mkdtempSync,rmSync,readdirSync,readFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import path from "node:path";
+import {fileURLToPath} from "node:url";
+import {spawnSync} from "node:child_process";
+import {PrismaClient} from "@prisma/client";
+import {commercialAccountId,openwaConnectionId} from "../src/services/whatsapp/accountIdentity.js";
+import {inspectSessions,migrateSessions,hasOtherSessionData,SESSION_MODELS} from "../src/services/whatsapp/sessionContinuity.js";
+import {getCaptureDailyUsage} from "../src/services/capture/dailyQuota.js";
+
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
+const temp=mkdtempSync(path.join(tmpdir(),"leadflow-account-"));
+const url="file:"+path.join(temp,"test.db").replace(/\\/g,"/");
+const db=new PrismaClient({datasourceUrl:url});
+const target=commercialAccountId();
+const day=new Date(2026,11,1,10,0), dayKey="2026-12-01";
+const previousEnv=process.env.OPENWA_SESSION_ID;
+
+test("a conta comercial permanece a mesma ao trocar a conexão",()=>{
+ try{
+  process.env.OPENWA_SESSION_ID="sessao-antiga";
+  assert.equal(openwaConnectionId(),"sessao-antiga");
+  assert.equal(commercialAccountId(),target);
+  process.env.OPENWA_SESSION_ID="sessao-nova";
+  assert.equal(openwaConnectionId(),"sessao-nova");
+  assert.equal(commercialAccountId(),target);
+  delete process.env.OPENWA_SESSION_ID;
+  assert.equal(commercialAccountId(),target);
+  assert.throws(()=>openwaConnectionId(),/Configure OPENWA_SESSION_ID/);
+ }finally{if(previousEnv===undefined)delete process.env.OPENWA_SESSION_ID;else process.env.OPENWA_SESSION_ID=previousEnv}
+});
+
+test("migração SQLite preserva aprovações, IDs, datas, cota e impede repetição",async()=>{
+ const push=spawnSync(process.execPath,[path.join(root,"node_modules","prisma","build","index.js"),"db","push","--skip-generate"],{cwd:root,env:{...process.env,DATABASE_URL:url},encoding:"utf8"});
+ assert.equal(push.status,0,push.stderr||push.stdout);
+ try{
+  await db.captureApproval.createMany({data:[
+   {id:"approved1",leadId:"lead-a",sessionId:"old",chatId:"5511999990001@c.us",status:"approved",messageText:"Mensagem autorizada",approvedAt:day,createdAt:day,updatedAt:day},
+   {id:"sent1",leadId:"lead-b",sessionId:"old",chatId:"5511999990002@c.us",status:"sent",messageText:"Enviada",approvedAt:day,sentAt:day,createdAt:day,updatedAt:day},
+   {id:"sending1",leadId:"lead-c",sessionId:"old",chatId:"5511999990003@c.us",status:"sending",messageText:"Em curso",approvedAt:day,createdAt:day,updatedAt:day},
+   {id:"new1",leadId:"lead-d",sessionId:"new",chatId:"5511999990004@c.us",status:"approved",messageText:"Outra aprovação",approvedAt:day,createdAt:day,updatedAt:day}
+  ]});
+  await db.recoveryDecision.create({data:{id:"dec1",sessionId:"old",chatId:"5511999990005@c.us",status:"sent",sentAt:day,updatedAt:day}});
+  await db.recoveryDecisionAudit.create({data:{decisionId:"dec1",action:"sent",previousStatus:"message_approved"}});
+  await db.recoveryDispatch.create({data:{id:"dispatch1",sessionId:"old",chatId:"5511999990005@c.us",decisionId:"dec1",dayKey,status:"sent",messageSnapshot:"Enviada"}});
+  await db.captureFollowup.create({data:{id:"follow1",sessionId:"old",leadId:"lead-b",chatId:"5511999990002@c.us",status:"sent",firstSentAt:day,lastOutgoingAt:day,eligibleAt:day,sentAt:day,dayKey}});
+  assert.equal(await hasOtherSessionData(db,target),true);
+  const inventory=await inspectSessions(db,target);
+  assert.equal(inventory.previous.reduce((sum,row)=>sum+row.approved,0),2);
+  await assert.rejects(migrateSessions(db,{from:["old","new"],to:target,confirmed:false}),/confirme/);
+  const result=await migrateSessions(db,{from:["old","new"],to:target,confirmed:true});
+  assert.equal(result.counts.captureApproval,4);
+  assert.equal(result.uncertain.captureApproval,1);
+  assert.equal(await hasOtherSessionData(db,target),false);
+  const approved=await db.captureApproval.findMany({where:{sessionId:target,status:"approved"}});
+  assert.equal(approved.length,2);
+  assert.equal(approved.find(row=>row.id==="approved1").approvedAt.getTime(),day.getTime());
+  assert.equal(approved.find(row=>row.id==="approved1").messageText,"Mensagem autorizada");
+  const sent=await db.captureApproval.findUnique({where:{leadId:"lead-b"}});
+  assert.equal(sent.status,"sent");assert.equal(sent.sentAt.getTime(),day.getTime());
+  assert.equal(sent.updatedAt.getTime(),day.getTime());
+  const uncertain=await db.captureApproval.findUnique({where:{id:"sending1"}});
+  assert.equal(uncertain.status,"uncertain");assert.equal(uncertain.updatedAt.getTime(),day.getTime());
+  const usage=await getCaptureDailyUsage(db,target,day);
+  assert.equal(usage.confirmed,2);assert.equal(usage.used,3);
+  assert.equal((await db.recoveryDispatch.findUnique({where:{id:"dispatch1"}})).decisionId,"dec1");
+  assert.equal(await db.recoveryDecisionAudit.count({where:{decisionId:"dec1"}}),1);
+  assert.equal((await inspectSessions(db,target)).previous.length,0);
+  // The next connection is unrelated to storage, with no new migration.
+  process.env.OPENWA_SESSION_ID="third";
+  assert.equal(await db.captureApproval.count({where:{sessionId:commercialAccountId(),status:"approved"}}),2);
+  await db.whatsAppLeadLink.create({data:{sessionId:target,chatId:"conflict@c.us",leadId:"one"}});
+  await db.whatsAppLeadLink.create({data:{sessionId:"other",chatId:"conflict@c.us",leadId:"two"}});
+  await db.captureApproval.create({data:{sessionId:"other",leadId:"not-moved",chatId:"5511999990009@c.us",status:"approved"}});
+  await assert.rejects(migrateSessions(db,{from:"other",to:target,confirmed:true}),/Conflito/);
+  assert.equal((await db.captureApproval.findUnique({where:{leadId:"not-moved"}})).sessionId,"other");
+  assert.equal(await db.whatsAppLeadLink.count({where:{chatId:"conflict@c.us"}}),2);
+ }finally{if(previousEnv===undefined)delete process.env.OPENWA_SESSION_ID;else process.env.OPENWA_SESSION_ID=previousEnv;await db.$disconnect();rmSync(temp,{recursive:true,force:true})}
+});
+
+test("todos os modelos com sessionId estão incluídos na migração",()=>{
+ const schema=readFileSync(path.join(root,"prisma/schema.prisma"),"utf8");
+ const models=[...schema.matchAll(/model\s+(\w+)\s*\{([\s\S]*?)\n\}/g)].filter(match=>/^\s*sessionId\s+String\b/m.test(match[2])).map(match=>match[1]).sort();
+ assert.deepEqual(SESSION_MODELS.map(item=>item[1]).sort(),models);
+});
+test("ID de conexão não volta a ser usado como chave comercial",()=>{
+ const allowed=new Set(["src/services/whatsapp/accountIdentity.js","src/services/whatsapp/openwaClient.js","src/services/whatsapp/openwaInbox.js","src/app/api/capture/control/route.js","scripts/recovery-worker.mjs","scripts/recovery-monitor.mjs"]);
+ function scan(dir){
+  for(const item of readdirSync(path.join(root,dir),{withFileTypes:true})){
+   const file=dir+"/"+item.name;
+   if(item.isDirectory())scan(file);
+   else if(/\.(?:js|jsx|mjs)$/.test(file)&&!allowed.has(file))assert.doesNotMatch(readFileSync(path.join(root,file),"utf8"),/process\.env\.OPENWA_SESSION_ID\b/,file);
+  }
+ }
+ scan("src");scan("scripts");
+});
