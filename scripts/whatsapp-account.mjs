@@ -6,6 +6,7 @@ import nextEnv from "@next/env";
 import { PrismaClient } from "@prisma/client";
 import { commercialAccountId } from "../src/services/whatsapp/accountIdentity.js";
 import { inspectSessions,migrateSessions } from "../src/services/whatsapp/sessionContinuity.js";
+import { requeueCaptureFailures } from "../src/services/capture/requeueFailures.js";
 import { setCaptureRunning } from "../src/services/capture/dispatchControl.js";
 import { setRecoveryRunning } from "../src/services/recovery/dispatchControl.js";
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
@@ -14,6 +15,7 @@ nextEnv.loadEnvConfig(root,true);
 const db=new PrismaClient(), target=commercialAccountId();
 const args=process.argv.slice(2);
 const apply=args.includes("--migrate"), same=args.includes("--same-number"), all=args.includes("--all");
+const requeue=args.includes("--requeue-uncertain")||args.includes("--requeue-invalid");
 const sources=args.flatMap((arg,index)=>arg==="--from"&&args[index+1]?[args[index+1]]:[]);
 const lock=path.join(root,".recovery-worker.lock");
 let fd=null;
@@ -38,7 +40,26 @@ try{
  console.log("Conta comercial permanente:",target);
  console.table(inventory.previous.map(row=>({sessao:row.sessionId,registros:row.total,aprovados:row.approved})));
  console.log("Aprovados já na conta:",inventory.current?.approved||0);
- if(!apply){
+ if(requeue){
+  if(apply||args.includes("--requeue-uncertain")&&args.includes("--requeue-invalid"))throw Error("Selecione uma única operação.");
+  if(inventory.previous.length)throw Error("Migre as sessões antigas antes de recuperar os erros.");
+  if(!await portIsFree())throw Error("Servidor LeadFlow ativo. Encerre todos os terminais.");
+  lockWorker();
+  setCaptureRunning(false);setRecoveryRunning(false);
+  const kind=args.includes("--requeue-invalid")?"invalid_number":"uncertain";
+  const expected=Number(args[args.indexOf("--expected")+1]);
+  if(!args.includes("--expected")||!args.includes("--confirmed-not-sent"))throw Error("Informe --expected QUANTIDADE e --confirmed-not-sent após conferir o WhatsApp.");
+  const {getLeadWorkspace}=await import("../src/services/workspaces/leadWorkspaceStore.js");
+  const result=await requeueCaptureFailures(db,{sessionId:target,expected,confirmed:true,kind,getWorkspace:getLeadWorkspace});
+  console.table(result.audit);
+  console.log("Retornaram à fila:",result.requeued);
+  console.log("Agentes permanecem pausados. Nenhuma mensagem foi enviada.");
+ }else if(!apply){
+  const [uncertain,invalid]=await Promise.all([
+   db.captureApproval.count({where:{sessionId:target,status:{in:["sending","uncertain"]},sentAt:null}}),
+   db.captureApproval.count({where:{sessionId:target,status:"invalid_number",sentAt:null}})
+  ]);
+  console.log("Primeiros contatos incertos:",uncertain,"| Números marcados inválidos:",invalid);
   console.log("Somente diagnóstico. Para migrar todas as sessões listadas, exclusivamente se forem do mesmo número: npm run whatsapp:account -- --migrate --all --same-number");
   console.log("Para selecionar uma sessão: npm run whatsapp:account -- --migrate --from ID --same-number");
  }else{
