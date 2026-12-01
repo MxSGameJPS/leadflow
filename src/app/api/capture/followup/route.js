@@ -1,3 +1,4 @@
+import {commercialAccountId} from "../../../../services/whatsapp/accountIdentity.js";
 import {NextResponse} from "next/server";
 import {prisma} from "../../../../lib/prisma.js";
 import {inspectCaptureFollowup,approveCaptureFollowup} from "../../../../services/capture/followup.js";
@@ -6,7 +7,7 @@ export const dynamic="force-dynamic";
 const error=(message,status=400)=>NextResponse.json({error:message},{status});
 export async function POST(request){
  if(process.env.NODE_ENV==="production")return error("Apenas no ambiente local.",403);
- const sessionId=process.env.OPENWA_SESSION_ID?.trim();
+ const sessionId=commercialAccountId();
  if(!sessionId)return error("Sessão OpenWA ausente.");
  try{
   const {leadId,action,messageText,confirmation}=await request.json();
