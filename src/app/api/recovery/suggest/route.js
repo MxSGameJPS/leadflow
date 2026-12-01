@@ -1,3 +1,4 @@
+import {commercialAccountId} from "../../../../services/whatsapp/accountIdentity.js";
 import { NextResponse } from "next/server";
 import { prisma } from "../../../../lib/prisma.js";
 import { generateResilientWithDefaultProvider } from "../../../../services/ai/providerService.js";
@@ -9,7 +10,7 @@ export async function POST(request) {
   if (process.env.NODE_ENV === "production") return NextResponse.json({ error: "Disponível apenas no ambiente local." }, { status: 403 });
   try {
     const input = await request.json();
-    const sessionId = process.env.OPENWA_SESSION_ID?.trim();
+    const sessionId = commercialAccountId();
     const chatId = String(input.chatId || "");
     if (!sessionId || !/^[\d]+@(lid|c\.us|s\.whatsapp\.net)$/.test(chatId)) return NextResponse.json({ error: "Conversa inválida." }, { status: 400 });
     const link = await prisma.whatsAppLeadLink.findUnique({ where: { sessionId_chatId: { sessionId, chatId } } });
