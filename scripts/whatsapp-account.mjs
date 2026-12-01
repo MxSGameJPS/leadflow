@@ -50,9 +50,14 @@ try{
   const expected=Number(args[args.indexOf("--expected")+1]);
   if(!args.includes("--expected")||!args.includes("--confirmed-not-sent"))throw Error("Informe --expected QUANTIDADE e --confirmed-not-sent após conferir o WhatsApp.");
   const {getLeadWorkspace}=await import("../src/services/workspaces/leadWorkspaceStore.js");
-  const result=await requeueCaptureFailures(db,{sessionId:target,expected,confirmed:true,kind,getWorkspace:getLeadWorkspace});
+  const {getLead}=await import("../src/repositories/leadRepository.js");
+  const {syncCaptureStageSafely}=await import("../src/services/capture/crmSync.js");
+  const result=await requeueCaptureFailures(db,{sessionId:target,expected,confirmed:true,kind,getWorkspace:getLeadWorkspace,lookupLead:getLead,syncStage:syncCaptureStageSafely,allowPartial:args.includes("--allow-partial"),preview:args.includes("--preview")});
+  console.log("Elegíveis:",result.eligible,"| Bloqueados:",result.blocked.length);
+  if(result.blocked.length)console.table(result.blocked);
   console.table(result.audit);
   console.log("Retornaram à fila:",result.requeued);
+  if(result.blocked.length&&!args.includes("--allow-partial")&&!args.includes("--preview")){console.log("Lote preservado. Use --allow-partial para recuperar somente os elegíveis.");process.exitCode=1;}
   console.log("Agentes permanecem pausados. Nenhuma mensagem foi enviada.");
  }else if(!apply){
   const [uncertain,invalid]=await Promise.all([
