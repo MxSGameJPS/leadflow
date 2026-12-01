@@ -1,3 +1,4 @@
+import {commercialAccountId} from "../../../../services/whatsapp/accountIdentity.js";
 import { NextResponse } from "next/server";
 import { prisma } from "../../../../lib/prisma.js";
 export const runtime="nodejs";
@@ -5,7 +6,7 @@ export async function POST(request) {
  if(process.env.NODE_ENV==="production")return NextResponse.json({error:"Somente ambiente local."},{status:403});
  try {
   const {chatId,result,contractAmount,reason}=await request.json();
-  const sessionId=process.env.OPENWA_SESSION_ID?.trim();
+  const sessionId=commercialAccountId();
   if(!sessionId||typeof chatId!=="string"||!/^\d+@(lid|c\.us|s\.whatsapp\.net)$/.test(chatId)||!["won","lost"].includes(result))
     return NextResponse.json({error:"Dados inválidos."},{status:400});
   const commercial=await prisma.recoveryCommercial.findUnique({where:{sessionId_chatId:{sessionId,chatId}}});

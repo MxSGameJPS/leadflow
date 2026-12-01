@@ -1,3 +1,4 @@
+import {commercialAccountId,openwaConnectionId} from "../../../../../services/whatsapp/accountIdentity.js";
 import { NextResponse } from "next/server";
 import { prisma } from "../../../../../lib/prisma.js";
 import { generateResilientWithDefaultProvider } from "../../../../../services/ai/providerService.js";
@@ -6,7 +7,7 @@ export async function POST(request){
  if(process.env.NODE_ENV==="production")return NextResponse.json({error:"Análise disponível somente em ambiente local."},{status:403});
  try{
   const {chatId}=await request.json();
-  const sessionId=process.env.OPENWA_SESSION_ID?.trim();
+  const sessionId=commercialAccountId();
   if(!sessionId||typeof chatId!=="string"||!/^\d+@(lid|c\.us|s\.whatsapp\.net)$/.test(chatId))return NextResponse.json({error:"Conversa inválida."},{status:400});
   const dispatch=await prisma.recoveryDispatch.findUnique({where:{sessionId_chatId:{sessionId,chatId}}});
   if(!dispatch||dispatch.status!=="sent")return NextResponse.json({error:"Apenas mensagens enviadas e confirmadas podem ser analisadas."},{status:403});
@@ -17,7 +18,7 @@ export async function POST(request){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
   let messages;
   try{
-    const url=new URL(`${base}/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(chatId)}/history`);
+    const url=new URL(`${base}/api/sessions/${encodeURIComponent(openwaConnectionId())}/messages/${encodeURIComponent(chatId)}/history`);
     url.searchParams.set("limit","100");url.searchParams.set("includeMedia","false");
     const response=await fetch(url,{headers:{"X-API-Key":key,Accept:"application/json"},cache:"no-store",signal:controller.signal});
     if(!response.ok)throw Error("OpenWA retornou HTTP "+response.status);
