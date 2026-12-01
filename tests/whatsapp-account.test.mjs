@@ -83,6 +83,26 @@ test("migração SQLite preserva aprovações, IDs, datas, cota e impede repeti�
   assert.equal((await db.captureApproval.findUnique({where:{id:"sent1"}})).status,"sent");
   assert.equal((await db.lead.findUnique({where:{id:"lead-c"}})).stage,"novo");
   assert.equal((await getCaptureDailyUsage(db,target,day)).used,2);
+  // CRM storage may be external. Missing records and prior contacts must not
+  // prevent safe recovery of the other, explicitly reviewed contacts.
+  await db.captureApproval.createMany({data:[
+   {id:"external-ok",leadId:"external-a",sessionId:target,chatId:"5511999990091@c.us",status:"uncertain",messageText:"Mensagem autorizada",approvedAt:day},
+   {id:"external-blocked",leadId:"external-b",sessionId:target,chatId:"5511999990092@c.us",status:"uncertain",messageText:"Mensagem autorizada",approvedAt:day},
+   {id:"external-missing",leadId:"external-c",sessionId:target,chatId:"5511999990093@c.us",status:"uncertain",messageText:"Mensagem autorizada",approvedAt:day}
+  ]});
+  const synced=[];
+  const externalOptions={...options,expected:3,lookupLead:async id=>id==="external-c"?null:{id,name:id,stage:id==="external-b"?"contatado":"erro"},syncStage:async(id,status)=>synced.push([id,status])};
+  const preview=await requeueCaptureFailures(db,{...externalOptions,preview:true});
+  assert.equal(preview.eligible,1);assert.equal(preview.blocked.length,2);assert.equal(preview.requeued,0);
+  const atomic=await requeueCaptureFailures(db,externalOptions);
+  assert.equal(atomic.requeued,0);
+  const partial=await requeueCaptureFailures(db,{...externalOptions,allowPartial:true});
+  assert.equal(partial.requeued,1);
+  assert.equal(partial.blocked.length,2);
+  assert.deepEqual(synced,[["external-a","approved"]]);
+  assert.equal((await db.captureApproval.findUnique({where:{id:"external-ok"}})).status,"approved");
+  assert.equal((await db.captureApproval.findUnique({where:{id:"external-blocked"}})).status,"uncertain");
+  assert.equal((await db.captureApproval.findUnique({where:{id:"external-missing"}})).status,"uncertain");
   await db.whatsAppLeadLink.create({data:{sessionId:target,chatId:"conflict@c.us",leadId:"one"}});
   await db.whatsAppLeadLink.create({data:{sessionId:"other",chatId:"conflict@c.us",leadId:"two"}});
   await db.captureApproval.create({data:{sessionId:"other",leadId:"not-moved",chatId:"5511999990009@c.us",status:"approved"}});
