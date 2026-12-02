@@ -10,6 +10,7 @@ import * as AIActions from "../../app/actions/ai.js";
 import { saveLeadWorkspaceAction } from "../../app/actions/workspaces.js";
 import LeadStrategyMap from "../LeadStrategyMap/LeadStrategyMap.jsx";
 import CaptureApproval from "../CaptureApproval/CaptureApproval.jsx";
+import WhatsAppContactEditor from "../WhatsAppContactEditor/WhatsAppContactEditor.jsx";
 import s from "./LeadWorkspace.module.css";
 
 const TABS = [
@@ -438,13 +439,14 @@ export default function LeadWorkspace({ initialLead, initialWorkspace, initialPr
         {[
           ["Categoria", lead.segment || "Não informada"],
           ["Cidade", [lead.city, lead.location].filter(Boolean).join(", ") || "Não informada"],
-          ["Telefone", lead.phone || lead.whatsapp || "Não encontrado"],
+          ["Telefone de origem", lead.phone || "Não encontrado"],
           ["Endereço", lead.address || "Não informado"],
           ["Avaliação", lead.googleRating ? `${lead.googleRating}/5 · ${lead.googleReviews || 0} avaliações` : "Sem avaliação"],
           ["Fonte", lead.source || "Não informada"],
           ["Último contato", formatLastContact(lead.lastContactAt, lead.contactCount)],
         ].map(([label, value]) => <div className={s.infoRow} key={label}><span>{label}</span><strong>{value}</strong></div>)}
 
+        <div className={s.infoRow}><span>Contato</span><WhatsAppContactEditor lead={lead} onSaved={whatsapp=>{setLead(current=>({...current,whatsapp}));router.refresh()}}/></div>
         <div className={s.infoRow}><span>Etapa</span><div className={s.stageButtons}>{STAGES.map(stage => <button key={stage.id} className={lead.stage === stage.id ? s.activePill : ""} onClick={() => mutateLead(() => LeadActions.moveStageAction(lead.id, stage.id), { stage: stage.id }, `Etapa alterada para ${stage.label}.`)}>{stage.label}</button>)}</div></div>
         <div className={s.infoRow}><span>Site atual</span><div className={s.inlineActions}>{lead.site ? <a href={lead.site} target="_blank" rel="noopener noreferrer">Visitar presença ↗</a> : <em>Não encontrado</em>}{lead.mapsLink && <a href={lead.mapsLink} target="_blank" rel="noopener noreferrer">Ver no Google ↗</a>}</div></div>
         <div className={s.infoRow}><span>Status</span><div className={s.statusButtons}><button className={status === "open" ? s.activePill : ""} onClick={() => mutateLead(() => LeadActions.moveStageAction(lead.id, "negociacao"), { stage: "negociacao" })}>Em aberto</button><button className={status === "won" ? s.won : ""} onClick={() => mutateLead(() => LeadActions.moveStageAction(lead.id, "ganho"), { stage: "ganho" }, "Venda marcada como ganha.")}>Ganho</button><button className={status === "lost" ? s.lost : ""} onClick={() => mutateLead(() => LeadActions.moveStageAction(lead.id, "perdido"), { stage: "perdido" }, "Lead marcado como perdido.")}>Perdido</button></div></div>
@@ -709,7 +711,7 @@ export default function LeadWorkspace({ initialLead, initialWorkspace, initialPr
         : tab === "site" ? renderSite()
           : tab === "sale" ? renderSale()
             : tab === "schedule" ? renderSchedule()
-              : tab === "capture" ? <CaptureApproval lead={lead} initialMessage={whatsappMessage} /> : renderArena();
+              : tab === "capture" ? <CaptureApproval lead={lead} initialMessage={whatsappMessage} onContactSaved={whatsapp=>{setLead(current=>({...current,whatsapp}));router.refresh()}} onReapproved={()=>{setLead(current=>current.stage==="erro"?{...current,stage:"novo"}:current);router.refresh()}} /> : renderArena();
 
   return <main className={s.page}>
     <div className={s.breadcrumb}><a href="/crm">← CRM</a><span>/</span><strong>{lead.name}</strong></div>
