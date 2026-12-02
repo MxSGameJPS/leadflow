@@ -1,3 +1,4 @@
+import {ensurePreviewOffer} from "../src/services/capture/approaches.js";
 import {isExplicitInvalidRecipient,isRecipientResolutionFailure,classifyCaptureRejection,checkDispatchConnection,requireDispatchConnection,markDispatchAttempt,suspendAfterUncertain} from "../src/services/whatsapp/dispatchSafety.js";
 import {commercialAccountId,openwaConnectionId} from "../src/services/whatsapp/accountIdentity.js";
 import {hasOtherSessionData} from "../src/services/whatsapp/sessionContinuity.js";
@@ -135,8 +136,9 @@ async function captureOne(){
   try{
    if(item.approachVariant?.startsWith("auto_")){
     outgoingText=await prepareAutonomousCaptureMessage(item);
-    await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{messageText:outgoingText}});
    }
+   outgoingText=ensurePreviewOffer(outgoingText);
+   await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{messageText:outgoingText}});
   }catch(error){
    await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"message_review",errorReason:"Falha ao preparar mensagem; revise antes do envio."}});
    await syncCaptureStageSafely(item.leadId,"message_review");
