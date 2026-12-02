@@ -21,11 +21,21 @@ export async function GET(request){
 export async function POST(request){
  if(process.env.NODE_ENV==="production")return NextResponse.json({error:"Somente ambiente local."},{status:403});
  try{
-  const {leadId,action,messageText,confirmed,whatsapp,approachVariant}=await request.json();
+  const {leadId,action,messageText,confirmed,whatsapp,approachVariant,confirmedNotSent}=await request.json();
   const lead=await getLead(leadId);
   if(!lead)return invalid("Lead não encontrado.");
   const existing=await prisma.captureApproval.findUnique({where:{leadId}});
-  if(action==="save_phone")return NextResponse.json(await saveCapturePhone({leadId,whatsapp,approval:existing,updateLead}));
+  if(action==="save_phone"){
+   const result=await saveCapturePhone({leadId,whatsapp,approval:existing,updateLead,confirmedNotSent:confirmedNotSent===true,
+    requeue:async({approval,phone,confirmedNotSent})=>{
+     if(await hasOtherSessionData(prisma,commercialAccountId()))throw Error("Migre o histórico da sessão antiga antes de reenfileirar.");
+     if(captureIntakePaused())throw Error("Novas aprovações estão pausadas. Retome-as para reenfileirar.");
+     await repairInvalidCaptureNumber({sessionId:commercialAccountId(),leadId,expectedApproval:approval,expectedPhone:phone,confirmedNotSent});
+     return {...approval,status:"approved",chatId:phone+"@c.us",errorReason:"",sentAt:null};
+    }});
+   if(result.requeued)result.approval=await prisma.captureApproval.findUnique({where:{leadId}})||result.approval;
+   return NextResponse.json(result);
+  }
   if(await hasOtherSessionData(prisma,commercialAccountId()))return NextResponse.json({error:"Migre o histórico da sessão antiga antes de modificar autorizações."},{status:409});
   if(action==="repair_number"){
    if(captureIntakePaused())return NextResponse.json({error:"Novas aprovações estão pausadas."},{status:423});

@@ -1,6 +1,6 @@
 "use client";
 import {useEffect,useState} from "react";
-import {canEditCapturePhone,isNumberError,normalizeCapturePhone} from "../../services/capture/contactCorrection.js";
+import {canEditCapturePhone,isNumberError,canRequeueAfterPhoneEdit,needsPreviousSendConfirmation,normalizeCapturePhone} from "../../services/capture/contactCorrection.js";
 import {captureErrorReason} from "../../services/capture/crmStatus.js";
 import s from "./CaptureApproval.module.css";
 import {CAPTURE_APPROACHES,captureApproachForLead,buildCaptureMessage} from "../../services/capture/approaches.js";
@@ -25,19 +25,23 @@ export default function CaptureApproval({lead,initialMessage,onContactSaved,onRe
  useEffect(()=>{load()},[lead.id]);
  const numberError=isNumberError(approval?.status);
  const phoneLocked=!canEditCapturePhone(approval?.status);
+ const approvalLocked=["approved","sending","sent","uncertain"].includes(approval?.status);
  const numberSaved=normalizeCapturePhone(whatsapp)!==null&&normalizeCapturePhone(whatsapp)===normalizeCapturePhone(lead.whatsapp);
  async function generate(){if(!loaded){setError("Consulte a situação antes de gerar.");return}setBusy(true);setError("");setNotice("");try{const res=await fetch("/api/capture/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({leadId:lead.id,approachVariant})});const data=await res.json();if(!res.ok)throw Error(data.error||"Não foi possível gerar a mensagem");setMessage(data.message);setNotice(data.source==="ia"?"Mensagem personalizada pela IA. Revise e aprove antes do envio.":"Mensagem modelo preparada. Revise antes da aprovação.");}catch(e){setError(e.message)}finally{setBusy(false)}}
  async function act(action){
   if(!loaded){setError("Clique primeiro em 'Consultar situação'.");return}
   if(action!=="save_phone"&&!confirm(action==="repair_number"?"Autorizar novo envio ao número corrigido? Será preparada uma mensagem convencional atualizada, respeitando a fila.":action==="approve"?"Confirmar aprovação individual desta abordagem? Não haverá envio imediato.":"Rejeitar a primeira abordagem?"))return;
+  const needsConfirmation=action==="save_phone"&&needsPreviousSendConfirmation(approval,whatsapp);
+  const confirmedNotSent=needsConfirmation&&window.confirm("Confirma que conferiu o WhatsApp e a mensagem anterior NÃO foi enviada? O número corrigido voltará à fila se elegível.");
+  if(needsConfirmation&&!confirmedNotSent)return;
   setBusy(true);setError("");setNotice("");
   try{
-   const r=await fetch("/api/capture/lead",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({leadId:lead.id,action,messageText:message,confirmed,whatsapp,approachVariant})}),d=await r.json();
+   const r=await fetch("/api/capture/lead",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({leadId:lead.id,action,messageText:message,confirmed,whatsapp,approachVariant,confirmedNotSent})}),d=await r.json();
    if(!r.ok)throw Error(d.error||"Falha ao registrar");
-   if(d.approval){setApproval(d.approval);if(action==="repair_number"&&d.approval.messageText)setMessage(d.approval.messageText);}
+   if(d.approval){setApproval(d.approval);if((action==="repair_number"||d.requeued)&&d.approval.messageText)setMessage(d.approval.messageText);}
    if(d.whatsapp){setWhatsapp(d.whatsapp);onContactSaved?.(d.whatsapp)}
    if(action==="save_phone")setConfirmed(false);
-   if(action==="repair_number"||action==="approve")onReapproved?.();
+   if(action==="repair_number"||action==="approve"||d.requeued)onReapproved?.();
    setNotice(d.notice||"Decisão salva.");
   }catch(e){setError(e.message)}finally{setBusy(false)}
  }
@@ -51,13 +55,13 @@ export default function CaptureApproval({lead,initialMessage,onContactSaved,onRe
  <button type="button" disabled={busy||!loaded||phoneLocked||!normalizeCapturePhone(whatsapp)} onClick={()=>act("save_phone")}>Salvar WhatsApp na ficha</button>
  <button type="button" disabled={busy} onClick={load}>Consultar situação</button>
  {loaded&&<p role="status">Situação: <strong>{({invalid_number:"Erro — número inválido",number_review:"Erro — número pendente",approval_error:"Erro na aprovação",message_review:"Mensagem em revisão",approved:"Aprovada — aguardando despacho (Captação exige ativação específica)",rejected:"Rejeitada",draft:"Rascunho",sending:"Enviando",sent:"Enviada",uncertain:"Envio incerto"})[approval?.status]||"Não avaliada"}</strong></p>}
- {numberError&&<p role="status">{captureErrorReason(approval)} Corrija o WhatsApp, salve e confirme a reaprovação. O número original da tentativa fica preservado até a nova autorização.</p>}
- <label>Abordagem comercial <select disabled={busy||!loaded||phoneLocked||numberError} value={approachVariant} onChange={e=>{const variant=e.target.value;setApproachVariant(variant);setMessage(buildCaptureMessage(lead,variant))}}>{CAPTURE_APPROACHES.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+ {canRequeueAfterPhoneEdit(approval?.status)&&<p role="status">{captureErrorReason(approval)} Corrija e salve o WhatsApp para retornar à fila, se elegível.{approval?.status==="uncertain"?" Será necessária a conferência do envio anterior.":""}</p>}
+ <label>Abordagem comercial <select disabled={busy||!loaded||approvalLocked||numberError} value={approachVariant} onChange={e=>{const variant=e.target.value;setApproachVariant(variant);setMessage(buildCaptureMessage(lead,variant))}}>{CAPTURE_APPROACHES.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
  <small>Abordagens são distribuídas de forma estável por lead. A variante escolhida fica registrada para comparar taxas de resposta e conversão.</small>
- <button type="button" disabled={busy||!loaded||phoneLocked||numberError} onClick={generate}>{busy?"Gerando...":"Personalizar mensagem com IA"}</button>
- <label>Mensagem de primeiro contato <textarea rows={7} disabled={busy||!loaded||phoneLocked||numberError} value={message} onChange={e=>setMessage(e.target.value)}/></label>
+ <button type="button" disabled={busy||!loaded||approvalLocked||numberError} onClick={generate}>{busy?"Gerando...":"Personalizar mensagem com IA"}</button>
+ <label>Mensagem de primeiro contato <textarea rows={7} disabled={busy||!loaded||approvalLocked||numberError} value={message} onChange={e=>setMessage(e.target.value)}/></label>
  <label className={s.check}><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Confirmo que revisei o destinatário, a mensagem e a base apropriada para este contato.</label>
- <div className={s.actions}>{numberError?<button type="button" disabled={busy||!loaded||!confirmed||!numberSaved||normalizeCapturePhone(whatsapp)+"@c.us"===approval.chatId} onClick={()=>act("repair_number")}>Reaprovar número corrigido</button>:<button type="button" disabled={busy||!loaded||!confirmed||phoneLocked} onClick={()=>act("approve")}>Aprovar primeiro contato</button>}<button type="button" disabled={busy||approval?.status==="approved"||approval?.status==="sent"} onClick={()=>act("reject")}>Rejeitar</button></div>
+ <div className={s.actions}>{numberError?<button type="button" disabled={busy||!loaded||!confirmed||!numberSaved||normalizeCapturePhone(whatsapp)+"@c.us"===approval.chatId} onClick={()=>act("repair_number")}>Reaprovar número corrigido</button>:<button type="button" disabled={busy||!loaded||!confirmed||approvalLocked} onClick={()=>act("approve")}>Aprovar primeiro contato</button>}<button type="button" disabled={busy||approval?.status==="approved"||approval?.status==="sent"} onClick={()=>act("reject")}>Rejeitar</button></div>
  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
  <p><a href="/captacao">Acompanhar este atendimento na Central de Captação →</a></p><small>As mensagens aprovadas são processadas pelo worker somente quando LEADFLOW_CAPTURE_AUTO_SEND=true. O padrão é desligado. Captação e Recuperação mantêm suas cotas próprias e o expediente configurado.</small>
  </section>;

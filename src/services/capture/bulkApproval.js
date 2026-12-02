@@ -74,20 +74,23 @@ export async function authorizeCaptureBatch({sessionId,leadIds}){
  return {approved:results.filter(x=>x.status==="approved").length,review:results.filter(x=>x.status==="review").length,results};
 }
 
-export async function repairInvalidCaptureNumber({sessionId,leadId}){
+export async function repairInvalidCaptureNumber({sessionId,leadId,expectedApproval=null,confirmedNotSent=false,expectedPhone=null}){
  if(!sessionId||typeof leadId!=="string")throw Error("Lead inválido.");
  const existing=await prisma.captureApproval.findUnique({where:{leadId}});
- if(!existing||existing.sentAt||existing.sessionId!==sessionId||!["invalid_number","number_review"].includes(existing.status))throw Error("Somente contatos com número pendente podem ser reenfileirados.");
+ const allowed=["invalid_number","number_review",...(confirmedNotSent===true?["uncertain"]:[])];
+ if(!existing||existing.sentAt||existing.sessionId!==sessionId||!allowed.includes(existing.status))throw Error("Somente contatos com número pendente ou tentativa conferida como não enviada podem retornar à fila.");
+ if(expectedApproval&&(existing.id!==expectedApproval.id||existing.status!==expectedApproval.status||existing.chatId!==expectedApproval.chatId||new Date(existing.updatedAt).getTime()!==new Date(expectedApproval.updatedAt).getTime()))throw Error("A situação da tentativa mudou; atualize a ficha.");
  const lead=await getLead(leadId);
  if(!lead)throw Error("Lead não encontrado.");
  const workspace=await getLeadWorkspace(leadId);
  if(blockedStages.has(lead.stage)||workspace.lastContactAt||Number(workspace.contactCount||0)>0||/(?:não|nao) (?:tenho|temos|quero|queremos) interesse|sem interesse|pare de enviar|remova meu contato/i.test(String(lead.notes||"")))throw Error("Contato anterior, recusa ou etapa comercial ativa; revise antes de reenfileirar.");
  const phone=normalizeCapturePhone(lead.whatsapp);
  if(!phone)throw Error("Salve o WhatsApp corrigido na ficha do CRM.");
+ if(expectedPhone&&phone!==expectedPhone)throw Error("O cadastro mudou durante a correção; revise novamente.");
  const chatId=phone+"@c.us";
  if(chatId===existing.chatId)throw Error("Altere o número no CRM antes de reenfileirar.");
  const links=await prisma.whatsAppLeadLink.findMany({where:{leadId},select:{chatId:true}});
- const chats=[chatId,...links.map(link=>link.chatId)];
+ const chats=[...new Set([chatId,existing.chatId,...links.map(link=>link.chatId)])];
  const [other,recovery,dispatch,replies,followup]=await Promise.all([
   prisma.captureApproval.count({where:{sessionId,chatId:{in:chats},leadId:{not:leadId}}}),
   prisma.recoveryDecision.count({where:{sessionId,chatId:{in:chats}}}),
@@ -99,7 +102,7 @@ export async function repairInvalidCaptureNumber({sessionId,leadId}){
  const qualified=scoreCaptureLead(lead);
  if(!qualified.eligible)throw Error("Revisão necessária: "+qualified.warnings.join(" "));
  const variant=captureApproachForLead(lead,{blackFriday:captureCampaignActive()});
- const changed=await prisma.captureApproval.updateMany({where:{id:existing.id,status:existing.status,chatId:existing.chatId,sentAt:null},data:{chatId,status:"approved",approvedAt:new Date(),errorReason:"",approachVariant:"auto_"+variant,messageText:buildCaptureMessage(lead,variant)}});
+ const changed=await prisma.captureApproval.updateMany({where:{id:existing.id,status:existing.status,chatId:existing.chatId,updatedAt:existing.updatedAt,sentAt:null},data:{chatId,status:"approved",approvedAt:new Date(),errorReason:"",approachVariant:"auto_"+variant,messageText:buildCaptureMessage(lead,variant)}});
  if(changed.count!==1)throw Error("Situação alterada; atualize a tela.");
  await syncCaptureStageSafely(leadId,"approved");
  return {leadId,status:"approved",chatId};
