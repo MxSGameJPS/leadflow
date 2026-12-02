@@ -8,6 +8,7 @@
     "dev": "node scripts/dev-with-recovery.mjs",
     "recovery:monitor": "node scripts/recovery-monitor.mjs",
     "whatsapp:account": "node scripts/whatsapp-account.mjs",
+    "whatsapp:doctor": "node scripts/whatsapp-doctor.mjs",
     "test:whatsapp-account": "node --test tests/whatsapp-account.test.mjs",
     "dev:fast": "next dev",
     "build": "next build",

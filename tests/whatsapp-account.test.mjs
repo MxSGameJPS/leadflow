@@ -185,3 +185,25 @@ test("espera entre sondagens cresce até cinco minutos",async()=>{
   now=state.retryAt;
  }
 });
+
+import {parseOpenWASessionStatus,describeOpenWAHttp,getOpenWAStatus} from "../src/services/whatsapp/openwaClient.js";
+test("diagnóstico distingue sessão pronta de resposta desconhecida ou sessão diferente",()=>{
+ for(const payload of [{status:"ready"},{data:{status:"READY"}},{data:{session:{id:"actual",status:"ready"}}},{session:{state:"connected"}}])assert.equal(parseOpenWASessionStatus(payload,"actual").connected,true);
+ for(const status of ["disconnected","authenticating","failed","action_required","initializing","unknown"])assert.equal(parseOpenWASessionStatus({status},"actual").connected,false);
+ assert.equal(parseOpenWASessionStatus({id:"other",status:"ready"},"actual").code,"SESSION_MISMATCH");
+ assert.equal(describeOpenWAHttp(401).code,"AUTHENTICATION");
+ assert.equal(describeOpenWAHttp(403).code,"PERMISSION");
+ assert.equal(describeOpenWAHttp(404).code,"SESSION_NOT_FOUND");
+});
+test("diagnóstico expõe causa TLS sem expor segredo",async()=>{
+ const keys=["OPENWA_URL","OPENWA_API_KEY","OPENWA_SESSION_ID"],previous=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+ try{
+  process.env.OPENWA_URL="https://example.test";process.env.OPENWA_API_KEY="secret-test";process.env.OPENWA_SESSION_ID="test-session";
+  const result=await getOpenWAStatus({request:async()=>{throw Object.assign(new Error("fetch failed"),{cause:{code:"UNABLE_TO_VERIFY_LEAF_SIGNATURE"}})}});
+  assert.equal(result.connected,false);assert.equal(result.code,"UNABLE_TO_VERIFY_LEAF_SIGNATURE");assert.match(result.message,/TLS/);assert.doesNotMatch(JSON.stringify(result),/secret-test/);
+  const html=await getOpenWAStatus({request:async()=>new Response("<html>dashboard</html>",{status:200})});
+  assert.equal(html.code,"INVALID_RESPONSE");
+  const success=await getOpenWAStatus({request:async()=>Response.json({status:"ready"})});
+  assert.equal(success.connected,true);
+ }finally{for(const k of keys){if(previous[k]===undefined)delete process.env[k];else process.env[k]=previous[k]}}
+});
