@@ -12,9 +12,10 @@ test("usa telefone alternativo quando WhatsApp cadastrado está incorreto",()=>{
 test("não inventa destino quando o cadastro está incompleto",()=>{
  assert.equal(candidatePhone({whatsapp:"",phone:""}),null);
 });
-test("mantém o link real de prévias nas abordagens automáticas",()=>{
+test("oferece prévia gratuita sem link nas abordagens automáticas",()=>{
  const msg=buildCaptureMessage({name:"Loja de Exemplo",segment:"varejo",id:"lead-teste"},"oportunidade");
- assert.match(msg,/www\.saulopavanello\.com\.br\/previas/);
+ assert.match(msg,/prévia gratuita/i);
+ assert.doesNotMatch(msg,/https?:\/\/|saulopavanello\.com\.br/i);
  assert.doesNotMatch(msg,/já preparamos sua prévia/i);
 });
 
