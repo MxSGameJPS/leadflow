@@ -1,4 +1,4 @@
-import {requireDispatchConnection,markDispatchAttempt,pauseAgentsAfterUncertain} from "../whatsapp/dispatchSafety.js";
+import {requireDispatchConnection,markDispatchAttempt,suspendAfterUncertain} from "../whatsapp/dispatchSafety.js";
 import {openwaConnectionId} from "../../services/whatsapp/accountIdentity.js";
 import {prisma} from "../../lib/prisma.js";
 import {addBusinessDays,getLiveHistory,evaluateSecondAttempt,dayKey} from "../recovery/secondAttempt.js";
@@ -60,14 +60,14 @@ export async function dispatchCaptureFollowup(sessionId){
  const schedule=getRecoveryRest({lastSentAt:latest});
  if(!schedule.working||schedule.resting)return false;
  const today=dayKey();
- const [usage,firstSending,secondSending,otherSending,uncertain]=await Promise.all([
+ const [usage,firstSending,secondSending,otherSending,followupSending]=await Promise.all([
   getCaptureDailyUsage(prisma,sessionId),
   prisma.captureApproval.count({where:{sessionId,status:"sending"}}),
   prisma.recoveryDispatch.count({where:{sessionId,status:"sending"}}),
   prisma.recoverySecondAttempt.count({where:{sessionId,status:"sending"}}),
-  prisma.captureFollowup.count({where:{sessionId,status:{in:["sending","uncertain"]}}})
+  prisma.captureFollowup.count({where:{sessionId,status:"sending"}})
  ]);
- if(!captureCanDispatch(usage.used)||firstSending||secondSending||otherSending||uncertain)return false;
+ if(!captureCanDispatch(usage.used)||firstSending||secondSending||otherSending||followupSending)return false;
  const rows=await prisma.captureFollowup.findMany({where:{sessionId,status:"approved",eligibleAt:{lte:new Date()},approvedAt:{not:null}},orderBy:{approvedAt:"asc"},take:10});
  for(const item of rows){
   const first=await prisma.captureApproval.findFirst({where:{sessionId,leadId:item.leadId,status:"sent"}});
@@ -85,7 +85,7 @@ export async function dispatchCaptureFollowup(sessionId){
    await prisma.captureFollowup.updateMany({where:{id:item.id,status:"approved"},data:{status:assessment.status,reason:assessment.reason}});continue;
   }
   if(!captureRunning()||!getRecoveryRest({lastSentAt:latest}).working||new Date().getDay()===0)return false;
-  if(!await requireDispatchConnection())return false;
+  if(!await requireDispatchConnection()||!captureRunning()||!getRecoveryRest().working)return false;
   const claimed=await prisma.captureFollowup.updateMany({where:{id:item.id,status:"approved",approvedAt:item.approvedAt},data:{status:"sending",dayKey:dayKey(),checkedAt:new Date()}});
   if(!claimed.count)continue;
   const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();
@@ -98,7 +98,7 @@ export async function dispatchCaptureFollowup(sessionId){
    await prisma.captureFollowup.update({where:{id:item.id},data:{status:"sent",sentAt:new Date(),lastError:""}});
    console.log("[captação acompanhamento] Segunda tentativa enviada:",item.leadId);
   }catch(error){
-   pauseAgentsAfterUncertain(error.message);
+   suspendAfterUncertain(error.message);
    await prisma.captureFollowup.update({where:{id:item.id},data:{status:"uncertain",lastError:String(error.message||error).slice(0,250)}});
    console.error("[captação acompanhamento] Resultado incerto. Não repetir:",error.message);
   }

@@ -1,6 +1,7 @@
+import fs from "node:fs";
+import path from "node:path";
 import {getOpenWAStatus} from "./openwaClient.js";
-import {setCaptureRunning} from "../capture/dispatchControl.js";
-import {setRecoveryRunning} from "../recovery/dispatchControl.js";
+import {REST_MS} from "../recovery/workSchedule.js";
 
 // Only explicit recipient failures, never a generic "invalid", 404, or session error.
 export function isExplicitInvalidRecipient(status,detail){
@@ -12,18 +13,60 @@ export async function checkDispatchConnection(){
  try{const state=await getOpenWAStatus();return state.connected?{ready:true}:{ready:false,reason:state.message||"Sessão OpenWA não está conectada: "+(state.status||"desconhecida")}}
  catch(error){return {ready:false,reason:String(error.message||error)}}
 }
-export function pauseAgentsAfterUncertain(reason){
- // Fail closed; both agents use the same transport.
- for(const pause of [setCaptureRunning,setRecoveryRunning]){
-  try{pause(false)}catch(error){console.error("[OpenWA] Falha ao persistir pausa:",error.message)}
+
+const INITIAL_BACKOFF_MS=60_000;
+const MAX_BACKOFF_MS=5*60_000;
+const empty=()=>({lastAttemptAt:0,retryAt:0,failures:0,reason:"",checkedAt:0});
+const safeReason=value=>String(value||"Falha técnica no OpenWA").slice(0,250);
+const statePath=()=>path.join(process.cwd(),"data","dispatch-health.json");
+function load(){
+ try{return {...empty(),...JSON.parse(fs.readFileSync(statePath(),"utf8"))}}
+ catch(error){if(error.code==="ENOENT")return empty();throw error}
+}
+function save(state){
+ const file=statePath(),temp=file+"."+process.pid+".tmp";
+ fs.mkdirSync(path.dirname(file),{recursive:true});
+ fs.writeFileSync(temp,JSON.stringify(state)+"\n",{encoding:"utf8"});
+ try{fs.renameSync(temp,file)}catch(error){try{fs.unlinkSync(temp)}catch{}throw error}
+}
+// Automatic technical hold is deliberately independent from the manual
+// Capture/Recovery switches. An uncertain contact is never retried here.
+export function createDispatchSafety({read=load,write=save,probe=checkDispatchConnection,clock=Date.now,log=console}={}){
+ function snapshot(){
+  const state=read(),now=clock();
+  const attemptUntil=state.lastAttemptAt?state.lastAttemptAt+REST_MS:0;
+  const nextAt=Math.max(attemptUntil,state.retryAt||0);
+  return {...state,technicalHold:Boolean(state.reason),coolingDown:attemptUntil>now,
+   nextAt:nextAt>now?nextAt:null};
  }
- console.error("[OpenWA] Agentes pausados por segurança:",String(reason||"Resultado incerto").slice(0,250));
+ function recordFailure(reason){
+  const state=read(),now=clock(),failures=Math.min(16,(state.failures||0)+1);
+  const delay=Math.min(MAX_BACKOFF_MS,INITIAL_BACKOFF_MS*2**(failures-1));
+  write({...state,failures,reason:safeReason(reason),retryAt:now+delay,checkedAt:now});
+  log.warn("[OpenWA] Suspensão técnica temporária; fila preservada:",safeReason(reason));
+ }
+ function markAttempt(now=clock()){
+  const state=read();
+  write({...state,lastAttemptAt:now});
+ }
+ async function requireConnection(){
+  const state=read(),now=clock();
+  if(state.retryAt>now)return false;
+  let result;
+  try{result=await probe()}catch(error){result={ready:false,reason:error.message}}
+  if(!result.ready){recordFailure(result.reason);return false}
+  if(state.reason){
+   write({...state,reason:"",failures:0,retryAt:0,checkedAt:clock()});
+   log.info("[OpenWA] Conexão restabelecida. Retomada automática conforme expediente, cota e intervalo.");
+  }
+  const current=read();
+  if(current.lastAttemptAt&&clock()-current.lastAttemptAt<REST_MS)return false;
+  return true;
+ }
+ return {snapshot,recordFailure,markAttempt,requireConnection};
 }
-let lastAttemptAt=0;
-export function markDispatchAttempt(now=Date.now()){lastAttemptAt=now}
-export async function requireDispatchConnection(){
- if(lastAttemptAt&&Date.now()-lastAttemptAt<30*60*1000){console.log("[OpenWA] Intervalo de 30 minutos após tentativa de envio.");return false;}
- const state=await checkDispatchConnection();
- if(!state.ready){console.warn("[OpenWA] Sem envio; fila preservada:",state.reason);return false}
- return true;
-}
+const safety=createDispatchSafety();
+export const getDispatchHealth=()=>safety.snapshot();
+export const suspendAfterUncertain=reason=>safety.recordFailure(reason);
+export const markDispatchAttempt=now=>safety.markAttempt(now);
+export const requireDispatchConnection=()=>safety.requireConnection();

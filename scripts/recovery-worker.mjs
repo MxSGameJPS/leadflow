@@ -1,4 +1,4 @@
-import {isExplicitInvalidRecipient,checkDispatchConnection,requireDispatchConnection,markDispatchAttempt,pauseAgentsAfterUncertain} from "../src/services/whatsapp/dispatchSafety.js";
+import {isExplicitInvalidRecipient,checkDispatchConnection,requireDispatchConnection,markDispatchAttempt,suspendAfterUncertain} from "../src/services/whatsapp/dispatchSafety.js";
 import {commercialAccountId,openwaConnectionId} from "../src/services/whatsapp/accountIdentity.js";
 import {hasOtherSessionData} from "../src/services/whatsapp/sessionContinuity.js";
 import fs from "node:fs";
@@ -65,9 +65,9 @@ async function globalState(){
  const lastSecond=await prisma.recoverySecondAttempt.findFirst({where:{sessionId,status:"sent"},orderBy:{sentAt:"desc"},select:{sentAt:true,chatId:true}});
  const initialCaptureLatest=await prisma.captureApproval.findFirst({where:{sessionId,sentAt:{not:null}},orderBy:{sentAt:"desc"},select:{sentAt:true,chatId:true}});
  const followupLatest=await prisma.captureFollowup.findFirst({where:{sessionId,status:"sent"},orderBy:{sentAt:"desc"},select:{sentAt:true,chatId:true}});
- const captureLatest=followupLatest?.sentAt>initialCaptureLatest?.sentAt?followupLatest:initialCaptureLatest;
- const latestRecovery=lastSecond?.sentAt>recoveryLatest?.sentAt?lastSecond:recoveryLatest;
- const latest=(!captureLatest?.sentAt||latestRecovery?.sentAt>captureLatest.sentAt)?latestRecovery:captureLatest;
+ const captureLatest=[initialCaptureLatest,followupLatest].filter(row=>row?.sentAt).sort((a,b)=>b.sentAt-a.sentAt)[0];
+ const latestRecovery=[recoveryLatest,lastSecond].filter(row=>row?.sentAt).sort((a,b)=>b.sentAt-a.sentAt)[0];
+ const latest=[captureLatest,latestRecovery].filter(row=>row?.sentAt).sort((a,b)=>b.sentAt-a.sentAt)[0];
  const latestFromRecovery=latest===latestRecovery;
  let lastReplyAt=null;
  if(latestFromRecovery&&latest?.chatId){
@@ -83,7 +83,7 @@ async function captureOne(){
  const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();
  if(!sessionId||!base||!key){console.warn("[captação] Configuração OpenWA incompleta; sem envio.");return;}
  const conflict=await prisma.recoveryDispatch.count({where:{sessionId,status:"sending"}});
- const captureConflict=await prisma.captureApproval.count({where:{sessionId,status:"sending"}})+await prisma.captureFollowup.count({where:{sessionId,status:{in:["sending","uncertain"]}}});
+ const captureConflict=await prisma.captureApproval.count({where:{sessionId,status:"sending"}})+await prisma.captureFollowup.count({where:{sessionId,status:"sending"}})+await prisma.recoverySecondAttempt.count({where:{sessionId,status:"sending"}});
  // Tentativas incertas ficam isoladas por lead e nunca voltam a "approved" automaticamente.
  // Somente um envio efetivamente em andamento bloqueia novo despacho.
  if(conflict||captureConflict){console.error("[captação] Há envio em andamento; aguardando conclusão antes do próximo lead.");return}
@@ -143,7 +143,7 @@ async function captureOne(){
    console.error("[captação] Falha antes do envio; revisar mensagem:",error.message);
    return;
   }
-  if(!captureRunning()||!await requireDispatchConnection()){await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"approved"}});return;}
+  if(!captureRunning()||!await requireDispatchConnection()||!captureRunning()||!getRecoveryRest().working||(["black_friday","auto_black_friday"].includes(item.approachVariant)&&!captureCampaignActive())){await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"approved"}});return;}
   console.log("[captação] Enviando contato autorizado:",item.leadId);
   markDispatchAttempt();
   try{
@@ -181,7 +181,7 @@ async function captureOne(){
    const status=invalid?"invalid_number":"uncertain";
    const changed=await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status,errorReason:invalid?"OpenWA confirmou destinatário inválido.":"Resultado do envio incerto; confira o WhatsApp antes de nova tentativa."}}).catch(()=>null);
    if(changed?.count)await syncCaptureStageSafely(item.leadId,status);
-   if(!invalid)pauseAgentsAfterUncertain(e.message);
+   if(!invalid)suspendAfterUncertain(e.message);
    console.error(invalid?"[captação] Número inválido confirmado — corrigir CRM:":"[captação] Resultado incerto — não repetir automaticamente:",e.message);
   }
   return;
@@ -227,7 +227,7 @@ async function dispatchOne(){
  if(!schedule.working||schedule.resting)return;
  if(!getRecoveryRest({lastSentAt:shared.latest?.sentAt,lastReplyAt:shared.latestFromRecovery?lastReplyAt:null}).working)return;
  // SQLite updateMany is our atomic claim; never retry sending/uncertain records.
- if(!recoveryRunning()||!await requireDispatchConnection())return;
+ if(!recoveryRunning()||!await requireDispatchConnection()||!recoveryRunning()||!getRecoveryRest().working)return;
  const claimed=await prisma.recoveryDispatch.updateMany({where:{id:candidate.id,status:"reserved"},data:{status:"sending",dayKey:day}});
  if(claimed.count!==1)return;
  console.log("[envio] Mensagem aprovada reservada, destino:",candidate.chatId);
@@ -250,7 +250,7 @@ async function dispatchOne(){
   console.log("[envio] Confirmado:",candidate.chatId);
  }catch(e){
   await prisma.recoveryDispatch.update({where:{id:candidate.id},data:{status:"uncertain"}}).catch(()=>{});
-  pauseAgentsAfterUncertain(e.message);
+  suspendAfterUncertain(e.message);
   console.error("[envio] RESULTADO INCERTO. Envio automático bloqueado até revisão:",e.message);
  }
 }
@@ -310,7 +310,7 @@ async function check(){
  const shared=await globalState();
  const state=getRecoveryRest({lastSentAt:shared.latest?.sentAt,lastReplyAt:shared.latestFromRecovery?lastReplyAt:null});
  const pending=await prisma.recoveryDispatch.count({where:{sessionId,status:"reserved"}});
- if(state.working&&!state.resting){
+ if(state.working&&!state.resting&&(captureRunning()||recoveryRunning())&&await requireDispatchConnection()){
   if(recoveryRunning()&&pending>0&&shared.recoveryCount<10)await dispatchOne();
   if(captureCanDispatch(shared.captureCount))await captureOne();
   if(captureCanDispatch(shared.captureCount))await dispatchCaptureFollowup(sessionId);

@@ -1,3 +1,4 @@
+import {getDispatchHealth} from "../../../../services/whatsapp/dispatchSafety.js";
 import {commercialAccountId} from "../../../../services/whatsapp/accountIdentity.js";
 import {hasOtherSessionData} from "../../../../services/whatsapp/sessionContinuity.js";
 import {NextResponse} from "next/server";
@@ -22,9 +23,9 @@ async function snapshot(){
   prisma.captureFollowup.count({where:{sessionId,status:{in:["sending","uncertain"]}}})
  ]):[0,0,0];
  const [campaignApproved,campaignSent]=sessionId?await Promise.all([prisma.captureApproval.count({where:{sessionId,status:"approved",approachVariant:{in:["black_friday","auto_black_friday"]}}}),prisma.captureApproval.count({where:{sessionId,status:"sent",approachVariant:{in:["black_friday","auto_black_friday"]}}})]):[0,0];
- const [recoverySending,captureSending]=sessionId?await Promise.all([prisma.recoveryDispatch.count({where:{sessionId,status:"sending"}}),prisma.captureApproval.count({where:{sessionId,status:"sending"}})]):[0,0];
+ const [recoverySending,captureSending,followupSending,secondSending]=sessionId?await Promise.all([prisma.recoveryDispatch.count({where:{sessionId,status:"sending"}}),prisma.captureApproval.count({where:{sessionId,status:"sending"}}),prisma.captureFollowup.count({where:{sessionId,status:"sending"}}),prisma.recoverySecondAttempt.count({where:{sessionId,status:"sending"}})]):[0,0,0,0];
  const captureUsage=await getCaptureDailyUsage(prisma,sessionId);
- return {captureDailyLimit:captureUsage.limit,captureQuotaUsed:captureUsage.used,captureConfirmedToday:captureUsage.confirmed,captureRemaining:captureUsage.remaining,campaign:{active:captureCampaignActive(),available:blackFridayWindow(),price:500},campaignApproved,campaignSent,running:captureRunning(),recoveryRunning:recoveryRunning(),sundayBlocked:getWorkWindow().sundayBlocked,working:getWorkWindow().working,approved,sent,uncertain,followupApproved,followupSent,followupUncertain,recoveryBlock:recoverySending,blocked:recoverySending>0||captureSending>0||followupUncertain>0,sessionConfigured:!!process.env.OPENWA_SESSION_ID?.trim(),sessionMigrationRequired:await hasOtherSessionData(prisma,sessionId)};
+ return {captureDailyLimit:captureUsage.limit,captureQuotaUsed:captureUsage.used,captureConfirmedToday:captureUsage.confirmed,captureRemaining:captureUsage.remaining,campaign:{active:captureCampaignActive(),available:blackFridayWindow(),price:500},campaignApproved,campaignSent,running:captureRunning(),recoveryRunning:recoveryRunning(),sundayBlocked:getWorkWindow().sundayBlocked,working:getWorkWindow().working,approved,sent,uncertain,followupApproved,followupSent,followupUncertain,recoveryBlock:recoverySending,dispatchHealth:getDispatchHealth(),blocked:recoverySending>0||captureSending>0||followupSending>0||secondSending>0,sessionConfigured:!!process.env.OPENWA_SESSION_ID?.trim(),sessionMigrationRequired:await hasOtherSessionData(prisma,sessionId)};
 }
 export async function GET(){
  if(process.env.NODE_ENV==="production")return reject();

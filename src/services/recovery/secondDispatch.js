@@ -1,4 +1,4 @@
-import {requireDispatchConnection,markDispatchAttempt,pauseAgentsAfterUncertain} from "../whatsapp/dispatchSafety.js";
+import {requireDispatchConnection,markDispatchAttempt,suspendAfterUncertain} from "../whatsapp/dispatchSafety.js";
 import {openwaConnectionId} from "../../services/whatsapp/accountIdentity.js";
 import {prisma} from "../../lib/prisma.js";
 import {getLiveHistory,evaluateSecondAttempt,dayKey} from "./secondAttempt.js";
@@ -39,7 +39,7 @@ export async function dispatchSecondAttempt({sessionId,lastSentAt,lastReplyAt}){
   }
   if(!item.messageText.trim())continue;
   if(!recoveryRunning()||new Date().getDay()===0)return false;
-  if(!await requireDispatchConnection())return false;
+  if(!await requireDispatchConnection()||!recoveryRunning()||!getRecoveryRest().working)return false;
   const claimed=await prisma.recoverySecondAttempt.updateMany({where:{id:item.id,status:"approved",approvedAt:item.approvedAt},data:{status:"sending",dayKey:dayKey(),lastOutgoingAt:assessment.lastOutgoingAt,checkedAt:new Date()}});
   if(claimed.count!==1)continue;
   const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();
@@ -53,7 +53,7 @@ export async function dispatchSecondAttempt({sessionId,lastSentAt,lastReplyAt}){
    await prisma.recoverySecondAttempt.update({where:{id:item.id},data:{status:"sent",sentAt:new Date(),lastError:""}});
    console.log("[recuperação 2ª] Envio confirmado:",item.chatId);
   }catch(error){
-   pauseAgentsAfterUncertain(error.message);
+   suspendAfterUncertain(error.message);
    await prisma.recoverySecondAttempt.update({where:{id:item.id},data:{status:"uncertain",lastError:String(error.message).slice(0,250)}});
    console.error("[recuperação 2ª] Resultado incerto; bloqueado para repetição:",error.message);
   }
