@@ -9,6 +9,17 @@ export function isExplicitInvalidRecipient(status,detail){
  if(/session|connection|disconnect|authenticat|engine|browser|timeout|token|api key|not ready/i.test(text))return false;
  return [400,422].includes(status)&&/\b(?:invalid (?:phone number|recipient|chat id|destination)|(?:phone number|recipient|chat id|destination) (?:is )?(?:invalid|not on whatsapp|does not exist)|not a whatsapp user|wid not found)\b/i.test(text);
 }
+// OpenWA's explicit resolution rejection does not prove the number is invalid.
+// Only classify it as a contact-specific error if a fresh session probe is ready.
+export function isRecipientResolutionFailure(status,detail){
+ return status===400&&/^WhatsApp could not resolve the recipient\s+\d{10,15}@c\.us\b/i.test(String(detail||"").trim());
+}
+export function classifyCaptureRejection(status,detail,sessionReady){
+ if(!sessionReady)return "uncertain";
+ if(isRecipientResolutionFailure(status,detail))return "number_review";
+ if(isExplicitInvalidRecipient(status,detail))return "invalid_number";
+ return "uncertain";
+}
 export async function checkDispatchConnection(){
  try{const state=await getOpenWAStatus();return state.connected?{ready:true}:{ready:false,reason:state.message||"Sessão OpenWA não está conectada: "+(state.status||"desconhecida")}}
  catch(error){return {ready:false,reason:String(error.message||error)}}

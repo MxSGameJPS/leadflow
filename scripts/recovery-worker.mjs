@@ -1,4 +1,4 @@
-import {isExplicitInvalidRecipient,checkDispatchConnection,requireDispatchConnection,markDispatchAttempt,suspendAfterUncertain} from "../src/services/whatsapp/dispatchSafety.js";
+import {isExplicitInvalidRecipient,isRecipientResolutionFailure,classifyCaptureRejection,checkDispatchConnection,requireDispatchConnection,markDispatchAttempt,suspendAfterUncertain} from "../src/services/whatsapp/dispatchSafety.js";
 import {commercialAccountId,openwaConnectionId} from "../src/services/whatsapp/accountIdentity.js";
 import {hasOtherSessionData} from "../src/services/whatsapp/sessionContinuity.js";
 import fs from "node:fs";
@@ -157,7 +157,11 @@ async function captureOne(){
     let detail="";
     try{const payload=await response.json();detail=String(payload?.error?.message||payload?.message||payload?.error||"").slice(0,250)}catch{}
     const failure=new Error("OpenWA HTTP "+response.status+(detail?": "+detail:""));
-    if(isExplicitInvalidRecipient(response.status,detail)&&(await checkDispatchConnection()).ready)failure.code="INVALID_DESTINATION";
+    if(isExplicitInvalidRecipient(response.status,detail)||isRecipientResolutionFailure(response.status,detail)){
+     const classification=classifyCaptureRejection(response.status,detail,(await checkDispatchConnection()).ready);
+     if(classification==="invalid_number")failure.code="INVALID_DESTINATION";
+     if(classification==="number_review")failure.code="RECIPIENT_UNRESOLVED";
+    }
     throw failure;
    }
    // Uma resposta HTTP 2xx com erro explícito também não confirma entrega.
@@ -177,12 +181,13 @@ async function captureOne(){
    await syncCaptureStageSafely(item.leadId,"sent");
    console.log("[captação] Confirmado:",item.leadId);
   }catch(e){
-   const invalid=e.code==="INVALID_DESTINATION";
-   const status=invalid?"invalid_number":"uncertain";
-   const changed=await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status,errorReason:invalid?"OpenWA confirmou destinatário inválido.":"Resultado do envio incerto; confira o WhatsApp antes de nova tentativa."}}).catch(()=>null);
+   const invalid=e.code==="INVALID_DESTINATION",unresolved=e.code==="RECIPIENT_UNRESOLVED";
+   const status=invalid?"invalid_number":unresolved?"number_review":"uncertain";
+   const errorReason=invalid?"OpenWA confirmou destinatário inválido.":unresolved?"OpenWA não conseguiu localizar o destinatário. O número pode não estar registrado ou a sessão pode não ter uma conversa existente. Confira o número antes de reaprovar.":"Resultado do envio incerto; confira o WhatsApp antes de nova tentativa.";
+   const changed=await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status,errorReason}}).catch(()=>null);
    if(changed?.count)await syncCaptureStageSafely(item.leadId,status);
-   if(!invalid)suspendAfterUncertain(e.message);
-   console.error(invalid?"[captação] Número inválido confirmado — corrigir CRM:":"[captação] Resultado incerto — não repetir automaticamente:",e.message);
+   if(status==="uncertain"||!changed?.count)suspendAfterUncertain(e.message);
+   console.error(invalid?"[captação] Número inválido confirmado — corrigir CRM:":unresolved?"[captação] Destinatário não localizado — revisão individual, sem suspender a conexão:":"[captação] Resultado incerto — não repetir automaticamente:",e.message);
   }
   return;
  }

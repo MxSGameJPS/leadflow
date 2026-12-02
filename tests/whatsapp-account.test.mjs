@@ -1,4 +1,4 @@
-import {isExplicitInvalidRecipient,createDispatchSafety} from "../src/services/whatsapp/dispatchSafety.js";
+import {isExplicitInvalidRecipient,isRecipientResolutionFailure,classifyCaptureRejection,createDispatchSafety} from "../src/services/whatsapp/dispatchSafety.js";
 import {requeueCaptureFailures} from "../src/services/capture/requeueFailures.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -206,4 +206,16 @@ test("diagnóstico expõe causa TLS sem expor segredo",async()=>{
   const success=await getOpenWAStatus({request:async()=>Response.json({status:"ready"})});
   assert.equal(success.connected,true);
  }finally{for(const k of keys){if(previous[k]===undefined)delete process.env[k];else process.env[k]=previous[k]}}
+});
+
+test("HTTP 400 de resolução do destinatário não equivale a queda do OpenWA nem comprova número inválido",()=>{
+ const detail="WhatsApp could not resolve the recipient 5551999990001@c.us. Either the number is not on WhatsApp, or this session has no existing chat with it — message it once from the phone, then retry.";
+ assert.equal(isRecipientResolutionFailure(400,detail),true);
+ assert.equal(isExplicitInvalidRecipient(400,detail),false);
+ assert.equal(classifyCaptureRejection(400,detail,true),"number_review");
+ assert.equal(classifyCaptureRejection(400,detail,false),"uncertain");
+ assert.equal(classifyCaptureRejection(500,detail,true),"uncertain");
+ assert.equal(classifyCaptureRejection(400,"Invalid session",true),"uncertain");
+ assert.equal(classifyCaptureRejection(422,"invalid recipient",true),"invalid_number");
+ assert.equal(classifyCaptureRejection(422,"invalid recipient",false),"uncertain");
 });
