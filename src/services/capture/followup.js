@@ -1,3 +1,4 @@
+import {ensurePreviewOffer} from "./approaches.js";
 import {requireDispatchConnection,markDispatchAttempt,suspendAfterUncertain} from "../whatsapp/dispatchSafety.js";
 import {openwaConnectionId} from "../../services/whatsapp/accountIdentity.js";
 import {prisma} from "../../lib/prisma.js";
@@ -25,7 +26,7 @@ export async function inspectCaptureFollowup({sessionId,leadId}){
  return prisma.captureFollowup.upsert({where:{leadId},create:payload,update:payload});
 }
 export async function approveCaptureFollowup({sessionId,leadId,messageText}){
- const content=String(messageText||"").trim();
+ const content=ensurePreviewOffer(messageText);
  if(content.length<20||content.length>1000)throw Error("Mensagem deve conter entre 20 e 1.000 caracteres.");
  const row=await inspectCaptureFollowup({sessionId,leadId});
  if(!["review","approved"].includes(row.status)||row.eligibleAt>new Date())throw Error("Contato não está elegível; verifique o histórico novamente.");
@@ -90,10 +91,12 @@ export async function dispatchCaptureFollowup(sessionId){
   if(!claimed.count)continue;
   const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();
   if(!base||!key){await prisma.captureFollowup.update({where:{id:item.id},data:{status:"approved",dayKey:null}});return false;}
+  const outgoingText=ensurePreviewOffer(item.messageText);
+  await prisma.captureFollowup.update({where:{id:item.id},data:{messageText:outgoingText}});
   markDispatchAttempt();
   try{
    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),25000);let res;
-   try{res=await fetch(base+"/api/sessions/"+encodeURIComponent(openwaConnectionId())+"/messages/send-text",{method:"POST",headers:{"X-API-Key":key,"Idempotency-Key":"capture-followup-"+item.id,"Content-Type":"application/json"},body:JSON.stringify({chatId:item.chatId,text:item.messageText,linkPreview:false}),signal:controller.signal,cache:"no-store"})}finally{clearTimeout(timeout)}
+   try{res=await fetch(base+"/api/sessions/"+encodeURIComponent(openwaConnectionId())+"/messages/send-text",{method:"POST",headers:{"X-API-Key":key,"Idempotency-Key":"capture-followup-"+item.id,"Content-Type":"application/json"},body:JSON.stringify({chatId:item.chatId,text:outgoingText,linkPreview:false}),signal:controller.signal,cache:"no-store"})}finally{clearTimeout(timeout)}
    if(!res.ok)throw Error("OpenWA HTTP "+res.status);
    await prisma.captureFollowup.update({where:{id:item.id},data:{status:"sent",sentAt:new Date(),lastError:""}});
    console.log("[captação acompanhamento] Segunda tentativa enviada:",item.leadId);
