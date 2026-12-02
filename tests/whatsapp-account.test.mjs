@@ -1,4 +1,4 @@
-import {isExplicitInvalidRecipient} from "../src/services/whatsapp/dispatchSafety.js";
+import {isExplicitInvalidRecipient,createDispatchSafety} from "../src/services/whatsapp/dispatchSafety.js";
 import {requeueCaptureFailures} from "../src/services/capture/requeueFailures.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -133,4 +133,55 @@ test("falha de conexão nunca equivale a número inválido",()=>{
  for(const [status,detail] of [[404,"Invalid session"],[500,"invalid recipient"],[400,"Invalid connection"],[422,"invalid recipient: session disconnected"],[400,"invalid"]])assert.equal(isExplicitInvalidRecipient(status,detail),false);
  assert.equal(isExplicitInvalidRecipient(422,"invalid recipient"),true);
  assert.equal(isExplicitInvalidRecipient(400,"phone number does not exist"),true);
+});
+
+test("suspensão técnica recupera automaticamente e mantém 30 minutos após tentativa, inclusive após reinício",async()=>{
+ let now=1_000_000, state={lastAttemptAt:0,retryAt:0,failures:0,reason:"",checkedAt:0},online=true,probes=0;
+ const manual={capture:true,recovery:false};
+ const deps={clock:()=>now,read:()=>({...state}),write:value=>{state={...value}},probe:async()=>{probes++;return online?{ready:true}:{ready:false,reason:"Conexão indisponível"}},log:{warn(){},info(){}}};
+ let safety=createDispatchSafety(deps);
+ assert.equal(await safety.requireConnection(),true);
+ safety.markAttempt();
+ safety.recordFailure("Timeout; resultado incerto");
+ assert.deepEqual(manual,{capture:true,recovery:false});
+ assert.equal(safety.snapshot().technicalHold,true);
+ const lastAttempt=state.lastAttemptAt;
+ const before=probes;
+ assert.equal(await safety.requireConnection(),false);
+ assert.equal(probes,before);
+ online=false;now+=60_000;
+ assert.equal(await safety.requireConnection(),false);
+ assert.equal(state.retryAt,now+120_000);
+ // A new worker reads the same persisted state. It cannot send early.
+ safety=createDispatchSafety(deps);
+ online=true;now+=120_000;
+ assert.equal(await safety.requireConnection(),false);
+ assert.equal(safety.snapshot().technicalHold,false);
+ assert.equal(safety.snapshot().coolingDown,true);
+ assert.equal(state.lastAttemptAt,lastAttempt);
+ now=lastAttempt+30*60_000-1;
+ assert.equal(await safety.requireConnection(),false);
+ now+=1;
+ assert.equal(await safety.requireConnection(),true);
+ assert.equal(safety.snapshot().nextAt,null);
+ assert.deepEqual(manual,{capture:true,recovery:false});
+});
+test("queda antes de disparo não inicia intervalo nem exige intervenção",async()=>{
+ let now=1_000_000, state={lastAttemptAt:0,retryAt:0,failures:0,reason:"",checkedAt:0}, online=false;
+ const safety=createDispatchSafety({clock:()=>now,read:()=>({...state}),write:value=>{state={...value}},probe:async()=>({ready:online,reason:"Offline"}),log:{warn(){},info(){}}});
+ assert.equal(await safety.requireConnection(),false);
+ assert.equal(state.lastAttemptAt,0);
+ online=true;now+=60_000;
+ assert.equal(await safety.requireConnection(),true);
+ assert.equal(state.reason,"");
+ assert.equal(state.failures,0);
+});
+test("espera entre sondagens cresce até cinco minutos",async()=>{
+ let now=1_000_000,state={lastAttemptAt:0,retryAt:0,failures:0,reason:"",checkedAt:0};
+ const safety=createDispatchSafety({clock:()=>now,read:()=>({...state}),write:value=>{state={...value}},probe:async()=>({ready:false,reason:"Offline"}),log:{warn(){},info(){}}});
+ for(const delay of [60_000,120_000,240_000,300_000,300_000]){
+  assert.equal(await safety.requireConnection(),false);
+  assert.equal(state.retryAt-now,delay);
+  now=state.retryAt;
+ }
 });
