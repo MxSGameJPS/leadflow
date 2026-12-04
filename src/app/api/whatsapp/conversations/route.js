@@ -8,5 +8,6 @@ export async function GET(request){
  const leadId=new URL(request.url).searchParams.get("leadId");
  if(!leadId||!/^[-\w]{4,160}$/.test(leadId))return NextResponse.json({error:"Lead inválido."},{status:400});
  const rows=await prisma.commercialWhatsAppEvent.findMany({where:{accountId:commercialAccountId(),leadId},orderBy:[{occurredAt:"desc"},{receivedAt:"desc"}],take:100,select:{id:true,event:true,direction:true,body:true,detail:true,occurredAt:true,messageId:true}});
- return NextResponse.json({events:rows.reverse()});
+ const observation=await prisma.outreachObservation.findFirst({where:{sessionId:commercialAccountId(),leadId,channel:"capture",status:"replied"},orderBy:{replyAt:"desc"},select:{id:true,category:true,aiCategory:true,replyAt:true}});
+ return NextResponse.json({events:rows.reverse(),observation});
 }

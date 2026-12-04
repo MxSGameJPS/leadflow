@@ -43,11 +43,19 @@ export async function pollOutreachReplies({sessionId,limit=8}={}){
    data={...baseData,status:keepPrior?"replied":incoming.length?"replied":"no_reply_observed",category:keepPrior?previous.category:text?classifyReply(text.body):incoming.length?"non_text_reply":"unclassified",evidence:keepPrior?previous.evidence:text?String(text.body).slice(0,500):"",replyAt:keepPrior?previous.replyAt:latest?new Date(Number(latest.timestamp)*1000):null,checkedAt:new Date(),lastError:""};
    report.checked++;if(incoming.length)report.replyFound++;
   }catch(e){
+   let archiveReply=null;
+   try{const rows=await readHistory(target.chatId,{source:"archive"});archiveReply=rows.filter(m=>m.direction==="incoming"&&Number.isFinite(Number(m.timestamp))&&Number(m.timestamp)*1000>=target.sentAt.getTime()-10000).sort((a,b)=>Number(a.timestamp)-Number(b.timestamp)).at(-1)}catch{}
+   if(archiveReply&&(!previous?.replyAt||Number(archiveReply.timestamp)*1000>=previous.replyAt.getTime())){
+    const body=String(archiveReply.body||"").slice(0,500),category=["opt_out","not_interested"].includes(previous?.category)?previous.category:body?classifyReply(body):"non_text_reply";
+    data={...baseData,status:"replied",category,evidence:body,replyAt:new Date(Number(archiveReply.timestamp)*1000),checkedAt:new Date(),lastError:""};report.checked++;report.replyFound++;
+   }else{
    report.failed++;
    // Falha de consulta NÃO apaga uma resposta já registrada nem vira "sem resposta".
    data={...baseData,status:previous?.status==="replied"?"replied":"unverified",category:previous?.category||"unclassified",evidence:previous?.evidence||"",replyAt:previous?.replyAt||null,checkedAt:new Date(),lastError:String(e.message||e).slice(0,250)};
+   }
   }
-  await prisma.outreachObservation.upsert({where,create:data,update:data});
+  // Do not overwrite an inbound event that arrived during the network request.
+  await prisma.$transaction(async tx=>{const latest=await tx.outreachObservation.findUnique({where});if(latest?.status==="replied"&&(!data.replyAt||latest.replyAt>data.replyAt||["opt_out","not_interested"].includes(latest.category)&&!["opt_out","not_interested"].includes(data.category)))return;await tx.outreachObservation.upsert({where,create:data,update:data});});
  }
  return report;
 }

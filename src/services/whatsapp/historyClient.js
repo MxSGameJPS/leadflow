@@ -1,3 +1,4 @@
+import {canonicalChat} from "./webhookSecurity.js";
 import {openwaConnectionId} from "./accountIdentity.js";
 
 const validChat=id=>/^\d+@(lid|c\.us|s\.whatsapp\.net)$/.test(String(id||""));
@@ -20,9 +21,9 @@ export function normalizeLiveHistory(payload,chatId){
  const rows=Array.isArray(payload)?payload:Array.isArray(payload?.messages)?payload.messages:Array.isArray(payload?.data?.messages)?payload.data.messages:Array.isArray(payload?.data)?payload.data:null;
  if(!rows||payload?.success===false||payload?.ok===false||payload?.error)throw new HistoryReadError("Formato inesperado ou falha explícita no histórico.",{code:"INVALID_HISTORY_RESPONSE"});
  // Never infer a chat identity from a phone or accept an unverified alias.
- if(rows.some(row=>!row||typeof row.chatId!=="string"||row.chatId!==chatId||row.isGroup===true||typeof row.fromMe!=="boolean"||!Number.isFinite(Number(row.timestamp))||Number(row.timestamp)<=0))
+ if(rows.some(row=>!row||typeof row.chatId!=="string"||canonicalChat(row.chatId)!==canonicalChat(chatId)||row.isGroup===true||typeof row.fromMe!=="boolean"||!Number.isFinite(Number(row.timestamp))||Number(row.timestamp)<=0))
   throw new HistoryReadError("Histórico contém mensagens com identidade, direção ou data não verificável.",{code:"UNVERIFIED_HISTORY"});
- return rows.map(row=>({...row,at:new Date(Number(row.timestamp)*1000)})).sort((a,b)=>a.at-b.at);
+ return rows.map(row=>({...row,chatId,at:new Date(Number(row.timestamp)*1000)})).sort((a,b)=>a.at-b.at);
 }
 export async function readHistory(chatId,{source="live",limit=100,request=fetch,settings,timeoutMs=15000}={}){
  if(!validChat(chatId))throw Error("Conversa inválida.");
@@ -44,8 +45,8 @@ export async function readHistory(chatId,{source="live",limit=100,request=fetch,
   let payload;try{payload=await response.json()}catch{throw new HistoryReadError("Histórico respondeu sem JSON válido.",{code:"INVALID_JSON",source})}
   if(source==="live")return normalizeLiveHistory(payload,chatId);
   if(payload?.success===false||payload?.ok===false||payload?.error||!Array.isArray(payload?.messages))throw new HistoryReadError("Formato inesperado do arquivo local.",{code:"INVALID_ARCHIVE",source});
-  if(payload.messages.some(m=>m?.chatId!==chatId))throw new HistoryReadError("Arquivo retornou mensagens de outra conversa.",{code:"UNVERIFIED_ARCHIVE",source});
-  return payload.messages;
+  if(payload.messages.some(m=>!canonicalChat(m?.chatId)||canonicalChat(m.chatId)!==canonicalChat(chatId)))throw new HistoryReadError("Arquivo retornou mensagens de outra conversa.",{code:"UNVERIFIED_ARCHIVE",source});
+  return payload.messages.map(m=>({...m,chatId}));
  }catch(error){
   if(error instanceof HistoryReadError)throw error;
   const raw=String(error?.cause?.code||error?.code||error?.name||"NETWORK_ERROR");

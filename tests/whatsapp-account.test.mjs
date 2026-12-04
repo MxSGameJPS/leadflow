@@ -1,3 +1,4 @@
+import {acceptWebhook,hasRecordedReply,hasRecordedRefusal,restrictionActive} from "../src/services/whatsapp/webhookEvents.js";
 import {isExplicitInvalidRecipient,isRecipientResolutionFailure,classifyCaptureRejection,createDispatchSafety} from "../src/services/whatsapp/dispatchSafety.js";
 import {requeueCaptureFailures} from "../src/services/capture/requeueFailures.js";
 import test from "node:test";
@@ -70,6 +71,18 @@ test("migração SQLite preserva aprovações, IDs, datas, cota e impede repeti�
   assert.equal((await db.recoveryDispatch.findUnique({where:{id:"dispatch1"}})).decisionId,"dec1");
   assert.equal(await db.recoveryDecisionAudit.count({where:{decisionId:"dec1"}}),1);
   assert.equal((await inspectSessions(db,target)).previous.length,0);
+  const event={event:"message.received",sessionId:"new",idempotencyKey:"in-1",at:new Date(day.getTime()+1000),data:{id:"wa-1",chatId:"5511999990002@s.whatsapp.net",timestamp:day.getTime()/1000+1,fromMe:false,body:"Não tenho interesse"}};
+  assert.equal((await acceptWebhook(db,target,event)).stored,true);
+  assert.equal((await acceptWebhook(db,target,event)).duplicate,true);
+  assert.equal(await db.commercialWhatsAppEvent.count({where:{accountId:target}}),1);
+  assert.equal(await hasRecordedReply(db,target,"5511999990002@c.us",day,"lead-b"),true);
+  assert.equal(await hasRecordedRefusal(db,target,"5511999990002@c.us"),true);
+  const observation=await db.outreachObservation.findUnique({where:{sessionId_channel_chatId:{sessionId:target,channel:"capture",chatId:"5511999990002@c.us"}}});
+  assert.equal(observation.category,"not_interested");assert.equal(observation.status,"replied");
+  assert.equal((await acceptWebhook(db,target,{...event,idempotencyKey:"personal",data:{...event.data,id:"personal",chatId:"5511999999999@c.us"}})).ignored,true);
+  assert.equal((await acceptWebhook(db,target,{...event,idempotencyKey:"restriction",event:"session.restriction",data:{active:true}})).stored,true);
+  assert.equal(await restrictionActive(db,target,"new"),true);
+  assert.equal(await restrictionActive(db,target,"other"),false);
   // The next connection is unrelated to storage, with no new migration.
   process.env.OPENWA_SESSION_ID="third";
   assert.equal(await db.captureApproval.count({where:{sessionId:commercialAccountId(),status:"approved"}}),2);

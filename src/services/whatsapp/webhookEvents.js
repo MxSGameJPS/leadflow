@@ -57,7 +57,7 @@ export async function acceptWebhook(db,account,payload){
   await tx.commercialWhatsAppEvent.create({data:{...base,occurredAt:messageAt,chatId:chat,leadId:match.leadId,messageId,direction,body,detail:category}});
   if(direction==="in"){
    for(const [channel,first] of [["capture",match.capture],["recovery",match.recovery]]){
-    if(!first||!first.sentAt||messageAt<first.sentAt)continue;
+    if(!first||!first.sentAt||messageAt.getTime()<first.sentAt.getTime()-10000)continue;
     const where={sessionId_channel_chatId:{sessionId:account,channel,chatId:first.chatId}};
     const previous=await tx.outreachObservation.findUnique({where});
     if(!previous?.replyAt||messageAt>=previous.replyAt){
@@ -76,7 +76,7 @@ export async function acceptWebhook(db,account,payload){
 export async function hasRecordedReply(db,account,chatId,since,leadId=null){
  if(!since)return false;
  const aliases=chatAliases(chatId).map(canonicalChat);
- return !!await db.commercialWhatsAppEvent.findFirst({where:{accountId:account,direction:"in",OR:[{chatId:{in:aliases}},...(leadId?[{leadId}]:[])],occurredAt:{gte:new Date(since)}},select:{id:true}});
+ return !!await db.commercialWhatsAppEvent.findFirst({where:{accountId:account,direction:"in",OR:[{chatId:{in:aliases}},...(leadId?[{leadId}]:[])],occurredAt:{gte:new Date(new Date(since).getTime()-10000)}},select:{id:true}});
 }
 export async function hasRecordedRefusal(db,account,chatId,leadId=null){
  return !!await db.commercialWhatsAppEvent.findFirst({where:{accountId:account,direction:"in",detail:{in:["opt_out","not_interested"]},OR:[{chatId:canonicalChat(chatId)},...(leadId?[{leadId}]:[])]},select:{id:true}});

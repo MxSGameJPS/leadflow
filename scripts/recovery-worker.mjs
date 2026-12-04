@@ -226,6 +226,7 @@ async function dispatchOne(){
  let candidate=null;
  for(const item of reservations){
   const decision=await prisma.recoveryDecision.findUnique({where:{id:item.decisionId}});
+  if(await hasRecordedRefusal(prisma,sessionId,item.chatId)||await hasRecordedReply(prisma,sessionId,item.chatId,item.createdAt)){console.warn("[recuperação] Reserva com resposta ou recusa posterior; revisão necessária:",item.id);continue;}
   if(decision?.status==="message_approved"&&decision.consentConfirmed&&!decision.sentAt&&decision.messageText===item.messageSnapshot){
    candidate=item;break;
   }
@@ -247,6 +248,7 @@ async function dispatchOne(){
  if(!getRecoveryRest({lastSentAt:shared.latest?.sentAt,lastReplyAt:shared.latestFromRecovery?lastReplyAt:null}).working)return;
  // SQLite updateMany is our atomic claim; never retry sending/uncertain records.
  if(!recoveryRunning()||!await requireDispatchConnection()||!recoveryRunning()||!getRecoveryRest().working)return;
+ if(await hasRecordedRefusal(prisma,sessionId,candidate.chatId)||await hasRecordedReply(prisma,sessionId,candidate.chatId,candidate.createdAt))return;
  const claimed=await prisma.recoveryDispatch.updateMany({where:{id:candidate.id,status:"reserved"},data:{status:"sending",dayKey:day}});
  if(claimed.count!==1)return;
  console.log("[envio] Mensagem aprovada reservada, destino:",candidate.chatId);

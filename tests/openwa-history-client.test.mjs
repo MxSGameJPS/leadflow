@@ -16,3 +16,5 @@ test("não interpreta erro, direção desconhecida ou outro chat como ausência 
  for(const payload of [{error:"failed",messages:[]},{data:{}},{messages:[{...row,chatId:"123@lid"}]},{messages:[{...row,fromMe:null}]}])assert.throws(()=>normalizeLiveHistory(payload,chat));
  assert.deepEqual(normalizeLiveHistory({messages:[]},chat),[]);
 });
+
+test("aceita os dois sufixos do mesmo número sem confundir LID",()=>{assert.equal(normalizeLiveHistory({messages:[{...row,chatId:chat.replace("@c.us","@s.whatsapp.net")}]},chat)[0].chatId,chat);assert.throws(()=>normalizeLiveHistory({messages:[{...row,chatId:chat.replace("@c.us","@lid")}]},chat));});
