@@ -1,4 +1,4 @@
-import {openwaConnectionId} from "../../services/whatsapp/accountIdentity.js";
+import {readHistory} from "../whatsapp/historyClient.js";
 import {prisma} from "../../lib/prisma.js";
 
 export const SECOND_ATTEMPT_WAIT_DAYS=5;
@@ -11,17 +11,8 @@ export function addBusinessDays(value,days=SECOND_ATTEMPT_WAIT_DAYS){
 export const validChat=id=>/^\d+@(lid|c\.us|s\.whatsapp\.net)$/.test(String(id||""));
 function refusal(text){return /(?:n[aã]o\s+(?:tenho|temos|quero|queremos)\s+interesse|sem\s+interesse|pare\s+de\s+(?:me\s+)?enviar|n[aã]o\s+me\s+mande|remova\s+meu\s+contato)/i.test(text)}
 export async function getLiveHistory(sessionId,chatId){
- const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();
- if(!base||!key)throw Error("OpenWA não configurado.");
- const url=new URL(base+"/api/sessions/"+encodeURIComponent(openwaConnectionId())+"/messages/"+encodeURIComponent(chatId)+"/history");
- url.searchParams.set("limit","100");url.searchParams.set("includeMedia","false");
- const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),12000);
- try{
-  const response=await fetch(url,{headers:{"X-API-Key":key,Accept:"application/json"},signal:controller.signal,cache:"no-store"});
-  if(!response.ok)throw Error("Histórico OpenWA HTTP "+response.status);
-  const raw=await response.json(),items=Array.isArray(raw)?raw:Array.isArray(raw?.messages)?raw.messages:[];
-  return items.filter(m=>m.chatId===chatId&&!m.isGroup&&typeof m.fromMe==="boolean"&&Number.isFinite(Number(m.timestamp))&&Number(m.timestamp)>0).map(m=>({...m,at:new Date(Number(m.timestamp)*1000)})).sort((a,b)=>a.at-b.at);
- }finally{clearTimeout(timeout)}
+ if(!sessionId)throw Error("Conta comercial inválida.");
+ return readHistory(chatId);
 }
 export function evaluateSecondAttempt({history,firstSentAt,now=new Date()}){
  const first=new Date(firstSentAt);

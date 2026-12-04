@@ -34,6 +34,7 @@ export async function approveCaptureFollowup({sessionId,leadId,messageText}){
  if(!changed.count)throw Error("O estado mudou. Atualize e revise.");
  return prisma.captureFollowup.findUnique({where:{id:row.id}});
 }
+const scanFailures=new Map();
 export async function scanCaptureFollowups(sessionId){
  if(!sessionId)return;
  const candidates=await prisma.captureApproval.findMany({where:{sessionId,status:"sent",sentAt:{not:null}},select:{leadId:true,sentAt:true},orderBy:{sentAt:"asc"},take:300});
@@ -44,9 +45,11 @@ export async function scanCaptureFollowups(sessionId){
   const existing=await prisma.captureFollowup.findUnique({where:{leadId:candidate.leadId}});
   if(existing&&existing.status!=="waiting")continue;
   if(existing&&Date.now()-existing.checkedAt.getTime()<24*3600000)continue;
+  const failureKey=sessionId+":"+candidate.leadId;
+  if((scanFailures.get(failureKey)||0)>Date.now())continue;
   examined++;
-  try{await inspectCaptureFollowup({sessionId,leadId:candidate.leadId})}
-  catch(error){console.error("[captação acompanhamento] Histórico indisponível:",String(error.message).slice(0,150))}
+  try{await inspectCaptureFollowup({sessionId,leadId:candidate.leadId});scanFailures.delete(failureKey)}
+  catch(error){scanFailures.set(failureKey,Date.now()+60*60*1000);console.error("[captação acompanhamento] Histórico indisponível; nova consulta em pelo menos 1h:",String(error.message).slice(0,280))}
  }
 }
 export async function dispatchCaptureFollowup(sessionId){

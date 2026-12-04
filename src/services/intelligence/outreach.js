@@ -1,4 +1,4 @@
-import {openwaConnectionId} from "../../services/whatsapp/accountIdentity.js";
+import {readHistory} from "../whatsapp/historyClient.js";
 import {prisma} from "../../lib/prisma.js";
 
 // Indicadores conservadores: só atribuir uma objeção quando ela foi escrita pelo contato.
@@ -39,15 +39,12 @@ export async function pollOutreachReplies({sessionId,limit=8}={}){
   const previous=await prisma.outreachObservation.findUnique({where});
   const baseData={sessionId,channel:target.channel,chatId:target.chatId,leadId:target.leadId||null,messageText:target.messageText||""};
   let data;
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
   try{
-   const url=new URL(base+"/api/sessions/"+encodeURIComponent(openwaConnectionId())+"/messages/"+encodeURIComponent(target.chatId)+"/history");
-   url.searchParams.set("limit","100");url.searchParams.set("includeMedia","false");
-   const res=await fetch(url,{headers:{"X-API-Key":key,Accept:"application/json"},signal:controller.signal,cache:"no-store"});
-   if(!res.ok)throw Error("OpenWA HTTP "+res.status);
-   const json=await res.json();
-   const messages=Array.isArray(json)?json:Array.isArray(json?.messages)?json.messages:null;
-   if(!messages)throw Error("Formato inesperado do histórico OpenWA");
+   const messages=await readHistory(target.chatId);
+   if(!messages.length||!messages.some(m=>m.fromMe===true&&Math.abs(m.at.getTime()-target.sentAt.getTime())<=120000)){
+    // Positive evidence is useful even if the first message is outside the available window.
+    if(!messages.some(m=>m.fromMe===false&&m.at.getTime()>=target.sentAt.getTime()-10000))throw Error("Histórico não contém o primeiro envio; ausência de resposta não verificada.");
+   }
    const incoming=messages.filter(m=>m.chatId===target.chatId&&!m.isGroup&&m.fromMe===false&&Number.isFinite(Number(m.timestamp))&&Number(m.timestamp)*1000>=target.sentAt.getTime()-10000).sort((a,b)=>Number(a.timestamp)-Number(b.timestamp));
    const latest=incoming.at(-1);
    const text=incoming.filter(m=>String(m.body||"").trim()).at(-1);
@@ -57,8 +54,8 @@ export async function pollOutreachReplies({sessionId,limit=8}={}){
   }catch(e){
    report.failed++;
    // Falha de consulta NÃO apaga uma resposta já registrada nem vira "sem resposta".
-   data={...baseData,status:previous?.status||"unverified",category:previous?.category||"unclassified",evidence:previous?.evidence||"",replyAt:previous?.replyAt||null,checkedAt:new Date(),lastError:String(e.message||e).slice(0,250)};
-  }finally{clearTimeout(timer)}
+   data={...baseData,status:previous?.status==="replied"?"replied":"unverified",category:previous?.category||"unclassified",evidence:previous?.evidence||"",replyAt:previous?.replyAt||null,checkedAt:new Date(),lastError:String(e.message||e).slice(0,250)};
+  }
   await prisma.outreachObservation.upsert({where,create:data,update:data});
  }
  return report;
