@@ -1,3 +1,4 @@
+import {hasRecordedReply,hasRecordedRefusal} from "../src/services/whatsapp/webhookEvents.js";
 import {ensurePreviewOffer} from "../src/services/capture/approaches.js";
 import {isExplicitInvalidRecipient,isRecipientResolutionFailure,classifyCaptureRejection,checkDispatchConnection,requireDispatchConnection,markDispatchAttempt,suspendAfterUncertain} from "../src/services/whatsapp/dispatchSafety.js";
 import {commercialAccountId,openwaConnectionId} from "../src/services/whatsapp/accountIdentity.js";
@@ -113,6 +114,9 @@ async function captureOne(){
   }
   const linkedChats=await prisma.whatsAppLeadLink.findMany({where:{leadId:item.leadId},select:{chatId:true}});
   const knownChatIds=[item.chatId,...linkedChats.map(link=>link.chatId)];
+  if(await hasRecordedRefusal(prisma,sessionId,item.chatId,item.leadId)||await hasRecordedReply(prisma,sessionId,item.chatId,item.approvedAt,item.leadId)){
+   await prisma.captureApproval.updateMany({where:{id:item.id,status:"approved"},data:{status:"message_review",errorReason:"Resposta ou recusa registrada via webhook."}});await syncCaptureStageSafely(item.leadId,"message_review");continue;
+  }
   const recovery=await prisma.recoveryDecision.count({where:{sessionId,chatId:{in:knownChatIds}}});
   const previouslySent=await prisma.recoveryDispatch.count({where:{sessionId,chatId:{in:knownChatIds}}});
   if(recovery||previouslySent){
@@ -153,6 +157,7 @@ async function captureOne(){
    return;
   }
   if(!captureRunning()||!await requireDispatchConnection()||!captureRunning()||!getRecoveryRest().working||(["black_friday","auto_black_friday"].includes(item.approachVariant)&&!captureCampaignActive())){await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"approved"}});return;}
+  if(await hasRecordedRefusal(prisma,sessionId,item.chatId,item.leadId)||await hasRecordedReply(prisma,sessionId,item.chatId,item.approvedAt,item.leadId)){await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"message_review",errorReason:"Resposta ou recusa registrada antes do envio."}});await syncCaptureStageSafely(item.leadId,"message_review");return;}
   console.log("[captação] Enviando contato autorizado:",item.leadId);
   markDispatchAttempt();
   try{

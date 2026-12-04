@@ -1,3 +1,4 @@
+import {hasRecordedReply,hasRecordedRefusal} from "../whatsapp/webhookEvents.js";
 import {readHistory} from "../whatsapp/historyClient.js";
 import {prisma} from "../../lib/prisma.js";
 
@@ -20,7 +21,7 @@ export function evaluateSecondAttempt({history,firstSentAt,now=new Date()}){
  if(!history.length)return {status:"blocked",reason:"Histórico WhatsApp indisponível ou vazio."};
  if(history.length>=100&&history[0].at.getTime()>first.getTime()+120000)return {status:"blocked",reason:"Histórico truncado; não é possível conferir as tentativas anteriores."};
  const after=history.filter(m=>m.at.getTime()>first.getTime()+120000);
- const replies=after.filter(m=>m.fromMe===false);
+ const replies=history.filter(m=>m.fromMe===false&&m.at.getTime()>=first.getTime());
  const outgoing=after.filter(m=>m.fromMe===true);
  if(replies.some(m=>refusal(String(m.body||""))))return {status:"closed",reason:"Recusa identificada no histórico."};
  if(replies.length)return {status:"blocked",reason:"Lead já respondeu após o primeiro envio; acompanhamento comercial necessário."};
@@ -37,6 +38,9 @@ export async function inspectSecondAttempt({sessionId,chatId}){
  if(!first?.sentAt||dispatch?.status!=="sent")throw Error("Primeiro envio da recuperação não confirmado.");
  const existing=await prisma.recoverySecondAttempt.findUnique({where:{sessionId_chatId:{sessionId,chatId}}});
  if(existing&&["sending","sent","uncertain","closed"].includes(existing.status))return existing;
+ if(await hasRecordedRefusal(prisma,sessionId,chatId)||await hasRecordedReply(prisma,sessionId,chatId,first.sentAt)){
+  const payload={firstSentAt:first.sentAt,lastOutgoingAt:first.sentAt,eligibleAt:addBusinessDays(first.sentAt),status:"closed",reason:"Resposta registrada via webhook."};return prisma.recoverySecondAttempt.upsert({where:{sessionId_chatId:{sessionId,chatId}},create:{sessionId,chatId,...payload},update:{status:"closed",reason:payload.reason}});
+ }
  const [outcome,commercial,history]=await Promise.all([
   prisma.recoveryOutcome.findUnique({where:{sessionId_chatId:{sessionId,chatId}}}),
   prisma.recoveryCommercial.findUnique({where:{sessionId_chatId:{sessionId,chatId}}}),

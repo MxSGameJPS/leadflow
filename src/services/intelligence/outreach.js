@@ -2,19 +2,9 @@ import {readHistory} from "../whatsapp/historyClient.js";
 import {prisma} from "../../lib/prisma.js";
 
 // Indicadores conservadores: só atribuir uma objeção quando ela foi escrita pelo contato.
-export function classifyReply(text){
- const t=String(text||"").toLowerCase();
- const rules=[
-  ["opt_out",/pare de (me )?(mandar|enviar)|remova (meu )?contato|não me (mande|envie)|nao me (mande|envie)|não quero receber/],
-  ["not_interested",/sem interesse|não tenho interesse|nao tenho interesse|não queremos|nao queremos|não preciso|nao preciso/],
-  ["price_objection",/muito caro|está caro|esta caro|fora do (meu )?orçamento|sem verba|sem orçamento/],
-  ["timing_objection",/outro momento|mês que vem|mes que vem|ano que vem|agora não|agora nao|mais pra frente|depois das férias/],
-  ["existing_provider",/já temos (site|agência|agencia|fornecedor)|já possuo site|já tenho site|temos agência|temos agencia/],
-  ["positive_intent",/tenho interesse|gostei|quero saber|me explica|quanto custa|qual o valor|pode mostrar|envia a prévia|manda a prévia|marcar (uma )?reunião/]
- ];
- for(const [category,pattern] of rules)if(pattern.test(t))return category;
- return "needs_review";
-}
+import {classifyReply} from "./replyClassifier.js";
+export {classifyReply} from "./replyClassifier.js";
+import {hasRecordedReply} from "../whatsapp/webhookEvents.js";
 const validChat=id=>/^\d+@(c\.us|s\.whatsapp\.net|lid)$/.test(id);
 export async function pollOutreachReplies({sessionId,limit=8}={}){
  if(!sessionId)throw Error("Sessão OpenWA não configurada.");
@@ -37,6 +27,7 @@ export async function pollOutreachReplies({sessionId,limit=8}={}){
  for(const target of targets.slice(0,Math.max(1,Math.min(limit,20)))){
   const where={sessionId_channel_chatId:{sessionId,channel:target.channel,chatId:target.chatId}};
   const previous=await prisma.outreachObservation.findUnique({where});
+  if(previous?.status==="replied"&&await hasRecordedReply(prisma,sessionId,target.chatId,target.sentAt,target.leadId)){report.checked++;report.replyFound++;continue;}
   const baseData={sessionId,channel:target.channel,chatId:target.chatId,leadId:target.leadId||null,messageText:target.messageText||""};
   let data;
   try{

@@ -1,3 +1,4 @@
+import {hasRecordedReply,hasRecordedRefusal} from "../whatsapp/webhookEvents.js";
 import {ensurePreviewOffer} from "./approaches.js";
 import {requireDispatchConnection,markDispatchAttempt,suspendAfterUncertain} from "../whatsapp/dispatchSafety.js";
 import {openwaConnectionId} from "../../services/whatsapp/accountIdentity.js";
@@ -14,6 +15,9 @@ export async function inspectCaptureFollowup({sessionId,leadId}){
  if(!first)throw Error("Primeiro envio não confirmado na Captação.");
  const existing=await prisma.captureFollowup.findUnique({where:{leadId}});
  if(existing&&locked.has(existing.status))return existing;
+ if(await hasRecordedRefusal(prisma,sessionId,first.chatId,leadId)||await hasRecordedReply(prisma,sessionId,first.chatId,first.sentAt,leadId)){
+  const payload={sessionId,leadId,chatId:first.chatId,firstSentAt:first.sentAt,lastOutgoingAt:first.sentAt,eligibleAt:addBusinessDays(first.sentAt),status:"closed",reason:"Resposta registrada via webhook."};return prisma.captureFollowup.upsert({where:{leadId},create:payload,update:{status:"closed",reason:payload.reason}});
+ }
  const [outcome,history,recoveryConflict]=await Promise.all([
   prisma.commercialOutcome.findUnique({where:{sessionId_channel_chatId:{sessionId,channel:"capture",chatId:first.chatId}}}),
   getLiveHistory(sessionId,first.chatId),
@@ -90,6 +94,7 @@ export async function dispatchCaptureFollowup(sessionId){
   }
   if(!captureRunning()||!getRecoveryRest({lastSentAt:latest}).working||new Date().getDay()===0)return false;
   if(!await requireDispatchConnection()||!captureRunning()||!getRecoveryRest().working)return false;
+  if(await hasRecordedRefusal(prisma,sessionId,item.chatId,item.leadId)||await hasRecordedReply(prisma,sessionId,item.chatId,first.sentAt,item.leadId)){await prisma.captureFollowup.updateMany({where:{id:item.id,status:"approved"},data:{status:"closed",reason:"Resposta registrada via webhook."}});continue;}
   const claimed=await prisma.captureFollowup.updateMany({where:{id:item.id,status:"approved",approvedAt:item.approvedAt},data:{status:"sending",dayKey:dayKey(),checkedAt:new Date()}});
   if(!claimed.count)continue;
   const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();

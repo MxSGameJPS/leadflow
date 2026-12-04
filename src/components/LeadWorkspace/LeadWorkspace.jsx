@@ -9,6 +9,7 @@ import * as LeadActions from "../../app/actions/leads.js";
 import * as AIActions from "../../app/actions/ai.js";
 import { saveLeadWorkspaceAction } from "../../app/actions/workspaces.js";
 import LeadStrategyMap from "../LeadStrategyMap/LeadStrategyMap.jsx";
+import LeadConversations from "../LeadConversations/LeadConversations.jsx";
 import CaptureApproval from "../CaptureApproval/CaptureApproval.jsx";
 import WhatsAppContactEditor from "../WhatsAppContactEditor/WhatsAppContactEditor.jsx";
 import s from "./LeadWorkspace.module.css";
@@ -24,6 +25,7 @@ const TABS = [
   ["schedule", "Agendar"],
   ["arena", "Prompt Arena"],
   ["capture", "Agente de Captação"],
+  ["conversations","Conversas"],
 ];
 
 const UNIVERSAL_OBJECTIONS = [
@@ -711,7 +713,7 @@ export default function LeadWorkspace({ initialLead, initialWorkspace, initialPr
         : tab === "site" ? renderSite()
           : tab === "sale" ? renderSale()
             : tab === "schedule" ? renderSchedule()
-              : tab === "capture" ? <CaptureApproval lead={lead} initialMessage={whatsappMessage} onContactSaved={whatsapp=>{setLead(current=>({...current,whatsapp}));router.refresh()}} onReapproved={()=>{setLead(current=>current.stage==="erro"?{...current,stage:"novo"}:current);router.refresh()}} /> : renderArena();
+              : tab === "conversations" ? <LeadConversations leadId={lead.id}/> : tab === "capture" ? <CaptureApproval lead={lead} initialMessage={whatsappMessage} onContactSaved={whatsapp=>{setLead(current=>({...current,whatsapp}));router.refresh()}} onReapproved={()=>{setLead(current=>current.stage==="erro"?{...current,stage:"novo"}:current);router.refresh()}} /> : renderArena();
 
   return <main className={s.page}>
     <div className={s.breadcrumb}><a href="/crm">← CRM</a><span>/</span><strong>{lead.name}</strong></div>

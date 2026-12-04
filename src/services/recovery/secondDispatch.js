@@ -1,3 +1,4 @@
+import {hasRecordedReply,hasRecordedRefusal} from "../whatsapp/webhookEvents.js";
 import {requireDispatchConnection,markDispatchAttempt,suspendAfterUncertain} from "../whatsapp/dispatchSafety.js";
 import {openwaConnectionId} from "../../services/whatsapp/accountIdentity.js";
 import {prisma} from "../../lib/prisma.js";
@@ -40,6 +41,7 @@ export async function dispatchSecondAttempt({sessionId,lastSentAt,lastReplyAt}){
   if(!item.messageText.trim())continue;
   if(!recoveryRunning()||new Date().getDay()===0)return false;
   if(!await requireDispatchConnection()||!recoveryRunning()||!getRecoveryRest().working)return false;
+  if(await hasRecordedRefusal(prisma,sessionId,item.chatId)||await hasRecordedReply(prisma,sessionId,item.chatId,decision.sentAt)){await prisma.recoverySecondAttempt.updateMany({where:{id:item.id,status:"approved"},data:{status:"closed",reason:"Resposta registrada via webhook."}});continue;}
   const claimed=await prisma.recoverySecondAttempt.updateMany({where:{id:item.id,status:"approved",approvedAt:item.approvedAt},data:{status:"sending",dayKey:dayKey(),lastOutgoingAt:assessment.lastOutgoingAt,checkedAt:new Date()}});
   if(claimed.count!==1)continue;
   const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();

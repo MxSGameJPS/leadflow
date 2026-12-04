@@ -333,3 +333,22 @@ model CaptureFollowup {
  @@index([sessionId,status,eligibleAt])
  @@index([sessionId,dayKey])
 }
+
+model CommercialWhatsAppEvent {
+ id String @id
+ accountId String
+ connectionId String
+ event String
+ chatId String @default("")
+ leadId String?
+ messageId String @default("")
+ direction String @default("")
+ body String @default("")
+ detail String @default("")
+ occurredAt DateTime
+ receivedAt DateTime @default(now())
+ @@index([accountId,leadId,occurredAt])
+ @@index([accountId,chatId,direction,occurredAt])
+ @@index([accountId,connectionId,event,occurredAt])
+ @@index([accountId,messageId])
+}

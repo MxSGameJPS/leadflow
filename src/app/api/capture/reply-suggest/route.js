@@ -16,7 +16,8 @@ export async function POST(request){
   if(blocked.has(observation.category)||blocked.has(observation.aiCategory))return NextResponse.json({error:"Contato recusou ou pediu interrupção; não sugerir nova abordagem."},{status:409});
   if(observation.aiCategory&&observation.aiAnalyzedReplyAt&&observation.aiAnalyzedReplyAt.getTime()!==observation.replyAt.getTime())return NextResponse.json({error:"Análise antiga; reavalie a resposta."},{status:409});
   const lead=observation.leadId?await getLead(observation.leadId):null;
-  const result=await generateRelationshipDraft({lead,workspace:lead?await getLeadWorkspace(lead.id):{},initialMessage:observation.messageText,customerReply:observation.evidence,category:observation.aiCategory||observation.category});
+  const conversation=observation.leadId?await prisma.commercialWhatsAppEvent.findMany({where:{accountId:sessionId,leadId:observation.leadId,direction:{in:["in","out"]}},orderBy:{occurredAt:"desc"},take:12,select:{direction:true,body:true,occurredAt:true}}):[];
+  const result=await generateRelationshipDraft({lead,workspace:lead?await getLeadWorkspace(lead.id):{},conversation:conversation.reverse().map(m=>({...m,body:m.body.slice(0,1000)})),initialMessage:observation.messageText,customerReply:observation.evidence,category:observation.aiCategory||observation.category});
   return NextResponse.json({...result,advisoryOnly:true,replyAt:observation.replyAt});
  }catch(e){return NextResponse.json({error:String(e.message||e).slice(0,230)},{status:502})}
 }

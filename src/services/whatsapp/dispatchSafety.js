@@ -1,3 +1,6 @@
+import {prisma} from "../../lib/prisma.js";
+import {commercialAccountId,openwaConnectionId} from "./accountIdentity.js";
+import {restrictionActive} from "./webhookEvents.js";
 import fs from "node:fs";
 import path from "node:path";
 import {getOpenWAStatus} from "./openwaClient.js";
@@ -80,4 +83,7 @@ const safety=createDispatchSafety();
 export const getDispatchHealth=()=>safety.snapshot();
 export const suspendAfterUncertain=reason=>safety.recordFailure(reason);
 export const markDispatchAttempt=now=>safety.markAttempt(now);
-export const requireDispatchConnection=()=>safety.requireConnection();
+export async function requireDispatchConnection(){
+ if(process.env.OPENWA_WEBHOOK_SECRET&&await restrictionActive(prisma,commercialAccountId(),openwaConnectionId())){console.warn("[OpenWA] Restrição da conta registrada; disparo bloqueado.");return false;}
+ return safety.requireConnection();
+}
