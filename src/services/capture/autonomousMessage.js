@@ -8,7 +8,8 @@ export async function prepareAutonomousCaptureMessage(item){
  if(variant==="black_friday")return item.messageText;
  const lead=await getLead(item.leadId);
  if(!lead)throw Error("Lead não encontrado.");
- const result=await generateCommercialApproach({lead,workspace:await getLeadWorkspace(lead.id),variant});
+ let result;
+ try{result=await generateCommercialApproach({lead,workspace:await getLeadWorkspace(lead.id),variant})}catch(error){if(error.name==="CommercialReviewError")await recordCommercialExecution(lead.id,"first_contact",error.result);throw error;}
  await recordCommercialExecution(lead.id,"first_contact",result);
  console.log("[captação IA] Especialistas:",JSON.stringify(result.audit));
  return result.message;

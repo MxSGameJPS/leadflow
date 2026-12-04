@@ -151,7 +151,7 @@ async function captureOne(){
     aiRetryAt=Date.now()+5*60*1000;
     console.warn("[captação IA] Fila preservada:",error.message);return;
    }
-   await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"message_review",errorReason:"Falha ao preparar mensagem; revise antes do envio."}});
+   await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"message_review",errorReason:error.name==="CommercialReviewError"?("Revisão comercial: "+(error.result?.review?.reasons||[]).join(" ").slice(0,450)):"Falha ao preparar mensagem; revise antes do envio."}});
    await syncCaptureStageSafely(item.leadId,"message_review");
    console.error("[captação] Falha antes do envio; revisar mensagem:",error.message);
    return;

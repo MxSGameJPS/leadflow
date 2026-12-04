@@ -20,3 +20,21 @@ test("falha de IA não produz template e recusa bloqueia relacionamento",async()
  await assert.rejects(generateCommercialApproach({lead:{}},{call:async()=>{throw Error("offline")}}),/offline/);
  const result=await generateRelationshipDraft({category:"opt_out"},{call:async()=>assert.fail("não deve chamar modelo")});assert.equal(result.action,"block");
 });
+
+const analyst={facts:["Massagem e piercing"],unknowns:["Site"],opportunities:["Organização dos serviços"]};
+const strategy={opportunity:"apresentação dos serviços",argument:"facilitar informações",question:"prévia",risks:[]};
+test("redator recebe texto anterior e motivo concreto; só aprovação libera a mensagem",async()=>{
+ const answers=[analyst,strategy,{message},{decision:"revise",reasons:["Personalize o benefício."]},{message},{decision:"approve",reasons:[]}];
+ let revision;
+ const result=await generateCommercialApproach({lead:{name:"Empresa"}},{call:async(role,input)=>{if(role==="commercial_copywriter"&&input.payload.revision)revision=input.payload.revision;return {data:answers.shift(),audit:{role}}}});
+ assert.equal(revision.previousMessage,message);assert.deepEqual(revision.feedback.reasons,["Personalize o benefício."]);assert.equal(result.attempts.length,2);
+});
+test("rejeição substantiva não é contornada e mantém motivo e trilha",async()=>{
+ const answers=[analyst,strategy,{message},{decision:"reject",reasons:["Contato impróprio."]}];let count=0;
+ await assert.rejects(generateCommercialApproach({lead:{name:"Empresa"}},{call:async(role)=>{count++;return {data:answers.shift(),audit:{role}}}}),error=>error.name==="CommercialReviewError"&&error.result.review.reasons[0]==="Contato impróprio."&&error.result.attempts.length===1);
+ assert.equal(count,4);
+});
+test("falha local retorna diagnóstico após três tentativas sem fallback",async()=>{
+ let count=0;await assert.rejects(generateCommercialApproach({lead:{name:"Empresa"}},{call:async(role)=>{count++;return {data:role==="business_analyst"?analyst:role==="commercial_strategist"?strategy:{message:"Olá, conheça https://example.com"},audit:{role}}}}),error=>error.name==="CommercialReviewError"&&error.result.review.source==="local"&&error.result.attempts.length===3&&error.result.review.reasons.some(r=>r.includes("links")));
+ assert.equal(count,5);
+});

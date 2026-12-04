@@ -19,7 +19,12 @@ export async function POST(request){
   const fallback=buildCaptureMessage(lead,variant);
   const qualification=scoreCaptureLead(lead);
   if(variant==="black_friday")return NextResponse.json({message:fallback,approachVariant:variant,qualification:{score:qualification.score,confidence:qualification.confidence,reasons:qualification.reasons,warnings:qualification.warnings},source:"modelo_local"});
-  const result=await generateCommercialApproach({lead,workspace:await getLeadWorkspace(leadId),variant});
+  let result;
+  try{result=await generateCommercialApproach({lead,workspace:await getLeadWorkspace(leadId),variant})}catch(error){
+   if(error.name!=="CommercialReviewError")throw error;
+   await recordCommercialExecution(leadId,"first_contact",error.result);
+   return NextResponse.json({error:"Abordagem não aprovada. Nenhuma mensagem foi liberada para aprovação.",review:error.result.review,attempts:error.result.attempts,audit:error.result.audit},{status:422});
+  }
   await recordCommercialExecution(leadId,"first_contact",result);
   return NextResponse.json({message:result.message,approachVariant:variant,qualification:{score:qualification.score,confidence:qualification.confidence,reasons:qualification.reasons,warnings:qualification.warnings},source:"ia",audit:result.audit});
  }catch(error){return NextResponse.json({error:"Não foi possível gerar a mensagem com IA: "+String(error.message||error).slice(0,180)},{status:502})}
