@@ -9,6 +9,8 @@
     "recovery:monitor": "node scripts/recovery-monitor.mjs",
     "whatsapp:account": "node scripts/whatsapp-account.mjs",
     "whatsapp:doctor": "node scripts/whatsapp-doctor.mjs",
+    "whatsapp:webhook:doctor": "node scripts/whatsapp-webhook-doctor.mjs",
+    "whatsapp:webhook:bridge": "node scripts/whatsapp-webhook-bridge.mjs",
     "test:whatsapp-account": "node --test tests/whatsapp-account.test.mjs",
     "dev:fast": "next dev",
     "build": "next build",

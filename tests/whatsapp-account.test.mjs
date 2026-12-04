@@ -83,6 +83,8 @@ test("migração SQLite preserva aprovações, IDs, datas, cota e impede repeti�
   assert.equal((await acceptWebhook(db,target,{...event,idempotencyKey:"restriction",event:"session.restriction",data:{active:true}})).stored,true);
   assert.equal(await restrictionActive(db,target,"new"),true);
   assert.equal(await restrictionActive(db,target,"other"),false);
+  assert.equal((await acceptWebhook(db,target,{...event,idempotencyKey:"test-event",event:"test",data:{message:"probe"}})).stored,true);
+  assert.equal(await db.commercialWhatsAppEvent.count({where:{accountId:target,event:"test"}}),1);
   // The next connection is unrelated to storage, with no new migration.
   process.env.OPENWA_SESSION_ID="third";
   assert.equal(await db.captureApproval.count({where:{sessionId:commercialAccountId(),status:"approved"}}),2);

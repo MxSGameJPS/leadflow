@@ -1,5 +1,5 @@
 import {createHmac,timingSafeEqual} from "node:crypto";
-export const WEBHOOK_EVENTS=new Set(["message.received","message.sent","message.ack","message.failed","session.status","session.authenticated","session.disconnected","session.reconnect_loop","session.restriction"]);
+export const WEBHOOK_EVENTS=new Set(["test","message.received","message.sent","message.ack","message.failed","session.status","session.authenticated","session.disconnected","session.reconnect_loop","session.restriction"]);
 export function verifyWebhook(raw,signature,secret){
  if(typeof secret!=="string"||secret.length<32||typeof signature!=="string"||!/^sha256=[a-f0-9]{64}$/i.test(signature))return false;
  const expected=createHmac("sha256",secret).update(raw).digest();

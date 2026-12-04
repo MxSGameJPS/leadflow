@@ -352,3 +352,13 @@ model CommercialWhatsAppEvent {
  @@index([accountId,connectionId,event,occurredAt])
  @@index([accountId,messageId])
 }
+
+model CommercialAIExecution {
+ id String @id @default(cuid())
+ leadId String
+ kind String
+ auditJson String
+ resultJson String
+ createdAt DateTime @default(now())
+ @@index([leadId,createdAt])
+}

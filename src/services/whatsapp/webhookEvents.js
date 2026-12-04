@@ -26,6 +26,7 @@ export async function acceptWebhook(db,account,payload){
  return db.$transaction(async tx=>{
   if(await tx.commercialWhatsAppEvent.findUnique({where:{id}}))return {duplicate:true};
   const base={id,accountId:account,connectionId,event,occurredAt:at};
+  if(event==="test"){await tx.commercialWhatsAppEvent.create({data:base});return {stored:true};}
   if(event.startsWith("session.")){
    let detail="";
    if(event==="session.restriction"){
@@ -79,7 +80,9 @@ export async function hasRecordedReply(db,account,chatId,since,leadId=null){
  return !!await db.commercialWhatsAppEvent.findFirst({where:{accountId:account,direction:"in",OR:[{chatId:{in:aliases}},...(leadId?[{leadId}]:[])],occurredAt:{gte:new Date(new Date(since).getTime()-10000)}},select:{id:true}});
 }
 export async function hasRecordedRefusal(db,account,chatId,leadId=null){
- return !!await db.commercialWhatsAppEvent.findFirst({where:{accountId:account,direction:"in",detail:{in:["opt_out","not_interested"]},OR:[{chatId:canonicalChat(chatId)},...(leadId?[{leadId}]:[])]},select:{id:true}});
+ const recorded=await db.commercialWhatsAppEvent.findFirst({where:{accountId:account,direction:"in",detail:{in:["opt_out","not_interested"]},OR:[{chatId:canonicalChat(chatId)},...(leadId?[{leadId}]:[])]},select:{id:true}});
+ if(recorded)return true;
+ return !!await db.outreachObservation.findFirst({where:{sessionId:account,OR:[{chatId:{in:chatAliases(chatId)}},...(leadId?[{leadId}]:[])],AND:[{OR:[{category:{in:["opt_out","not_interested","refusal"]}},{aiCategory:{in:["opt_out","not_interested","refusal"]}}]}]},select:{id:true}});
 }
 export async function restrictionActive(db,account,connectionId){
  const row=await db.commercialWhatsAppEvent.findFirst({where:{accountId:account,connectionId,event:"session.restriction"},orderBy:[{occurredAt:"desc"},{receivedAt:"desc"}]});

@@ -2,6 +2,7 @@ import {NextResponse} from "next/server";
 import {getLead} from "../../../../repositories/leadRepository.js";
 import {prisma} from "../../../../lib/prisma.js";
 import {generateCommercialApproach} from "../../../../services/ai/commercialPipeline.js";
+import {recordCommercialExecution} from "../../../../services/ai/commercialAudit.js";
 import {getLeadWorkspace} from "../../../../services/workspaces/leadWorkspaceStore.js";
 import {CAPTURE_APPROACHES,buildCaptureMessage,captureApproachForLead,captureSegmentBenefit,hasPreviewOffer} from "../../../../services/capture/approaches.js";
 import {scoreCaptureLead} from "../../../../services/capture/prioritization.js";
@@ -19,6 +20,7 @@ export async function POST(request){
   const qualification=scoreCaptureLead(lead);
   if(variant==="black_friday")return NextResponse.json({message:fallback,approachVariant:variant,qualification:{score:qualification.score,confidence:qualification.confidence,reasons:qualification.reasons,warnings:qualification.warnings},source:"modelo_local"});
   const result=await generateCommercialApproach({lead,workspace:await getLeadWorkspace(leadId),variant});
+  await recordCommercialExecution(leadId,"first_contact",result);
   return NextResponse.json({message:result.message,approachVariant:variant,qualification:{score:qualification.score,confidence:qualification.confidence,reasons:qualification.reasons,warnings:qualification.warnings},source:"ia",audit:result.audit});
  }catch(error){return NextResponse.json({error:"Não foi possível gerar a mensagem com IA: "+String(error.message||error).slice(0,180)},{status:502})}
 }

@@ -27,7 +27,7 @@ export async function pollOutreachReplies({sessionId,limit=8}={}){
  for(const target of targets.slice(0,Math.max(1,Math.min(limit,20)))){
   const where={sessionId_channel_chatId:{sessionId,channel:target.channel,chatId:target.chatId}};
   const previous=await prisma.outreachObservation.findUnique({where});
-  if(previous?.status==="replied"&&await hasRecordedReply(prisma,sessionId,target.chatId,target.sentAt,target.leadId)){report.checked++;report.replyFound++;continue;}
+  if(previous?.status==="replied"&&await hasRecordedReply(prisma,sessionId,target.chatId,target.sentAt,target.leadId)){await prisma.outreachObservation.updateMany({where:{id:previous.id,replyAt:previous.replyAt},data:{checkedAt:new Date()}});report.checked++;report.replyFound++;continue;}
   const baseData={sessionId,channel:target.channel,chatId:target.chatId,leadId:target.leadId||null,messageText:target.messageText||""};
   let data;
   try{
