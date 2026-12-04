@@ -4,7 +4,7 @@ import {prisma} from "../../lib/prisma.js";
 // Indicadores conservadores: só atribuir uma objeção quando ela foi escrita pelo contato.
 import {classifyReply} from "./replyClassifier.js";
 export {classifyReply} from "./replyClassifier.js";
-import {hasRecordedReply} from "../whatsapp/webhookEvents.js";
+import {getRecordedReply} from "../whatsapp/webhookEvents.js";
 const validChat=id=>/^\d+@(c\.us|s\.whatsapp\.net|lid)$/.test(id);
 export async function pollOutreachReplies({sessionId,limit=8}={}){
  if(!sessionId)throw Error("Sessão OpenWA não configurada.");
@@ -27,8 +27,21 @@ export async function pollOutreachReplies({sessionId,limit=8}={}){
  for(const target of targets.slice(0,Math.max(1,Math.min(limit,20)))){
   const where={sessionId_channel_chatId:{sessionId,channel:target.channel,chatId:target.chatId}};
   const previous=await prisma.outreachObservation.findUnique({where});
-  if(previous?.status==="replied"&&await hasRecordedReply(prisma,sessionId,target.chatId,target.sentAt,target.leadId)){await prisma.outreachObservation.updateMany({where:{id:previous.id,replyAt:previous.replyAt},data:{checkedAt:new Date()}});report.checked++;report.replyFound++;continue;}
   const baseData={sessionId,channel:target.channel,chatId:target.chatId,leadId:target.leadId||null,messageText:target.messageText||""};
+  const recorded=await getRecordedReply(prisma,sessionId,target.chatId,target.sentAt,target.leadId);
+  if(recorded){
+   // Covers the reply arriving before the send HTTP acknowledgement was committed.
+   await prisma.$transaction(async tx=>{
+    const current=await tx.outreachObservation.findUnique({where});
+    if(current?.replyAt&&current.replyAt>=recorded.occurredAt){
+     await tx.outreachObservation.updateMany({where:{id:current.id,replyAt:current.replyAt},data:{checkedAt:new Date()}});return;
+    }
+    const category=["opt_out","not_interested"].includes(current?.category)?current.category:recorded.detail||"needs_review";
+    const update={status:"replied",category,evidence:recorded.body.slice(0,500),replyAt:recorded.occurredAt,checkedAt:new Date(),lastError:"",aiCategory:"",aiReasoning:"",aiRecommendation:"",aiAnalyzedReplyAt:null};
+    await tx.outreachObservation.upsert({where,create:{...baseData,leadId:target.leadId||recorded.leadId||null,...update},update});
+   });
+   report.checked++;report.replyFound++;continue;
+  }
   let data;
   try{
    const messages=await readHistory(target.chatId);

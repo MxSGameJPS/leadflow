@@ -1,4 +1,4 @@
-import {acceptWebhook,hasRecordedReply,hasRecordedRefusal,restrictionActive} from "../src/services/whatsapp/webhookEvents.js";
+import {acceptWebhook,getRecordedReply,hasRecordedReply,hasRecordedRefusal,restrictionActive} from "../src/services/whatsapp/webhookEvents.js";
 import {isExplicitInvalidRecipient,isRecipientResolutionFailure,classifyCaptureRejection,createDispatchSafety} from "../src/services/whatsapp/dispatchSafety.js";
 import {requeueCaptureFailures} from "../src/services/capture/requeueFailures.js";
 import test from "node:test";
@@ -76,6 +76,7 @@ test("migração SQLite preserva aprovações, IDs, datas, cota e impede repeti�
   assert.equal((await acceptWebhook(db,target,event)).duplicate,true);
   assert.equal(await db.commercialWhatsAppEvent.count({where:{accountId:target}}),1);
   assert.equal(await hasRecordedReply(db,target,"5511999990002@c.us",day,"lead-b"),true);
+  assert.equal((await getRecordedReply(db,target,"5511999990002@c.us",day,"lead-b")).body,"Não tenho interesse");
   assert.equal(await hasRecordedRefusal(db,target,"5511999990002@c.us"),true);
   const observation=await db.outreachObservation.findUnique({where:{sessionId_channel_chatId:{sessionId:target,channel:"capture",chatId:"5511999990002@c.us"}}});
   assert.equal(observation.category,"not_interested");assert.equal(observation.status,"replied");

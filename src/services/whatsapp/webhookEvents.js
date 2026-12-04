@@ -74,10 +74,13 @@ export async function acceptWebhook(db,account,payload){
   return {stored:true,leadId:match.leadId,direction};
  },{timeout:10000});
 }
-export async function hasRecordedReply(db,account,chatId,since,leadId=null){
- if(!since)return false;
+export async function getRecordedReply(db,account,chatId,since,leadId=null){
+ if(!since)return null;
  const aliases=chatAliases(chatId).map(canonicalChat);
- return !!await db.commercialWhatsAppEvent.findFirst({where:{accountId:account,direction:"in",OR:[{chatId:{in:aliases}},...(leadId?[{leadId}]:[])],occurredAt:{gte:new Date(new Date(since).getTime()-10000)}},select:{id:true}});
+ return db.commercialWhatsAppEvent.findFirst({where:{accountId:account,direction:"in",OR:[{chatId:{in:aliases}},...(leadId?[{leadId}]:[])],occurredAt:{gte:new Date(new Date(since).getTime()-10000)}},orderBy:[{occurredAt:"desc"},{receivedAt:"desc"}],select:{id:true,body:true,detail:true,occurredAt:true,leadId:true}});
+}
+export async function hasRecordedReply(db,account,chatId,since,leadId=null){
+ return !!await getRecordedReply(db,account,chatId,since,leadId);
 }
 export async function hasRecordedRefusal(db,account,chatId,leadId=null){
  const recorded=await db.commercialWhatsAppEvent.findFirst({where:{accountId:account,direction:"in",detail:{in:["opt_out","not_interested"]},OR:[{chatId:canonicalChat(chatId)},...(leadId?[{leadId}]:[])]},select:{id:true}});

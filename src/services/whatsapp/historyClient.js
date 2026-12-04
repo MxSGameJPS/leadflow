@@ -1,7 +1,7 @@
 import {canonicalChat} from "./webhookSecurity.js";
 import {openwaConnectionId} from "./accountIdentity.js";
 
-const validChat=id=>/^\d+@(lid|c\.us|s\.whatsapp\.net)$/.test(String(id||""));
+const validChat=id=>Boolean(canonicalChat(id));
 function config(){
  const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();
  if(!base||!key)throw Error("OpenWA não configurado.");
@@ -21,7 +21,7 @@ export function normalizeLiveHistory(payload,chatId){
  const rows=Array.isArray(payload)?payload:Array.isArray(payload?.messages)?payload.messages:Array.isArray(payload?.data?.messages)?payload.data.messages:Array.isArray(payload?.data)?payload.data:null;
  if(!rows||payload?.success===false||payload?.ok===false||payload?.error)throw new HistoryReadError("Formato inesperado ou falha explícita no histórico.",{code:"INVALID_HISTORY_RESPONSE"});
  // Never infer a chat identity from a phone or accept an unverified alias.
- if(rows.some(row=>!row||typeof row.chatId!=="string"||canonicalChat(row.chatId)!==canonicalChat(chatId)||row.isGroup===true||typeof row.fromMe!=="boolean"||!Number.isFinite(Number(row.timestamp))||Number(row.timestamp)<=0))
+ if(!canonicalChat(chatId)||rows.some(row=>!row||typeof row.chatId!=="string"||canonicalChat(row.chatId)!==canonicalChat(chatId)||row.isGroup===true||typeof row.fromMe!=="boolean"||!Number.isFinite(Number(row.timestamp))||Number(row.timestamp)<=0))
   throw new HistoryReadError("Histórico contém mensagens com identidade, direção ou data não verificável.",{code:"UNVERIFIED_HISTORY"});
  return rows.map(row=>({...row,chatId,at:new Date(Number(row.timestamp)*1000)})).sort((a,b)=>a.at-b.at);
 }
