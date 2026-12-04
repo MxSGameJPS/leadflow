@@ -77,7 +77,9 @@ async function globalState(){
  }
  return {recoveryCount,captureCount,latest,lastReplyAt,latestFromRecovery};
 }
+let aiRetryAt=0;
 async function captureOne(){
+ if(Date.now()<aiRetryAt)return;
  if(new Date().getDay()===0)return;
  if(!captureRunning())return;
  if(!await requireDispatchConnection())return;
@@ -140,6 +142,11 @@ async function captureOne(){
    outgoingText=ensurePreviewOffer(outgoingText);
    await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{messageText:outgoingText}});
   }catch(error){
+   if(error.name==="SpecialistError"){
+    await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"approved",errorReason:"IA temporariamente indisponível; nova tentativa de preparação agendada."}});
+    aiRetryAt=Date.now()+5*60*1000;
+    console.warn("[captação IA] Fila preservada:",error.message);return;
+   }
    await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"message_review",errorReason:"Falha ao preparar mensagem; revise antes do envio."}});
    await syncCaptureStageSafely(item.leadId,"message_review");
    console.error("[captação] Falha antes do envio; revisar mensagem:",error.message);

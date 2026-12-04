@@ -1,3 +1,5 @@
+import CommercialAISettings from "../../../components/CommercialAISettings/CommercialAISettings.jsx";
+import {specialistStatus} from "../../../services/ai/commercialClient.js";
 import AISettings from "../../../components/AISettings/AISettings.jsx";
 import { listProvidersPublic } from "../../../services/ai/providerService.js";
 
@@ -11,5 +13,6 @@ export default async function AISettingsPage() {
   } catch (cause) {
     error = "Erro ao carregar as configurações de IA: " + cause.message;
   }
-  return <AISettings initialProviders={providers} initialError={error} />;
+  let specialists=[];try{specialists=await specialistStatus()}catch{}
+  return <><CommercialAISettings initial={specialists}/><AISettings initialProviders={providers} initialError={error} /></>;
 }

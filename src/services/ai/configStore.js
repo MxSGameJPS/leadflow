@@ -101,3 +101,17 @@ export function toPublicProvider(provider) {
     apiKeyMasked: maskSecret(apiKey),
   };
 }
+
+const COMMERCIAL_FILE=path.join(CONFIG_DIR,"commercial-specialists.enc.json");
+export async function loadCommercialSpecialists(){
+ try{return await decryptJson(JSON.parse(await readFile(COMMERCIAL_FILE,"utf8")))}
+ catch(error){if(error.code==="ENOENT")return {keys:{}};throw error}
+}
+export async function saveCommercialSpecialists(value){
+ await ensureDirectory();
+ const temp=COMMERCIAL_FILE+"."+randomUUID()+".tmp";
+ const encrypted=await encryptJson(value);
+ await writeFile(temp,JSON.stringify(encrypted),{encoding:"utf8",mode:0o600});
+ const {rename,unlink}=await import("node:fs/promises");
+ try{await rename(temp,COMMERCIAL_FILE)}catch(error){await unlink(temp).catch(()=>{});throw error}
+}
