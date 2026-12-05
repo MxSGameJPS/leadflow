@@ -4,7 +4,7 @@ import {classifyReply} from "../intelligence/replyClassifier.js";
 import {resolveWebhookPhone} from "./webhookIdentity.js";
 const bounded=(v,n)=>typeof v==="string"?v.slice(0,n):"";
 const eventId=(account,connection,key)=>createHash("sha256").update(JSON.stringify([account,connection,key])).digest("hex");
-async function matchChat(db,account,chat,verifiedPhone=""){
+async function matchChat(db,account,chat,verifiedPhone="",crmIds=[]){
  const aliases=[...new Set([...chatAliases(chat),...chatAliases(verifiedPhone)])];
  if(!aliases.length)return null;
  const [approvals,links,recovery]=await Promise.all([
@@ -12,24 +12,40 @@ async function matchChat(db,account,chat,verifiedPhone=""){
   db.whatsAppLeadLink.findMany({where:{sessionId:account,chatId:{in:aliases}},take:3}),
   db.recoveryDecision.findMany({where:{sessionId:account,chatId:{in:aliases}},take:3})
  ]);
- const ids=[...new Set([...approvals,...links].map(r=>r.leadId).filter(Boolean))];
+ const linkedIds=[...new Set([...approvals,...links].map(r=>r.leadId).filter(Boolean))];
+ const ids=[...new Set([...linkedIds,...crmIds])];
  if(ids.length>1||approvals.length>1||recovery.length>1)return {conflict:true};
  if(!ids.length&&!recovery.length)return null;
  const leadId=ids[0]||null;
  const first=approvals[0]||(leadId?await db.captureApproval.findUnique({where:{leadId}}):null);
  // A previously verified link may identify the same lead under an opaque LID.
- const capture=first?.sessionId===account?first:null;
+ const capture=first?.sessionId===account&&(linkedIds.length>0||aliases.includes(first.chatId))?first:null;
  return {leadId,capture,recovery:recovery[0]||null};
 }
-export async function acceptWebhook(db,account,payload,{resolvePhone=resolveWebhookPhone}={}){
+export async function acceptWebhook(db,account,payload,{resolvePhone=resolveWebhookPhone,lookupCRM=async()=>[]}={}){
  const {event,sessionId:connectionId,data,at,idempotencyKey}=payload;
  const id=eventId(account,connectionId,idempotencyKey);
  const originalChat=canonicalChat(data.chatId);
- let identity={phone:"",reason:""};
- // Resolve outside the SQLite transaction; recheck all candidate mappings inside it.
- if(["message.received","message.sent","message.ack","message.failed"].includes(event)&&originalChat.endsWith("@lid")&&data.isGroup!==true&&data.isStatusBroadcast!==true){
+ let identity={phone:"",reason:""},crmIds=[];
+ const isMessage=["message.received","message.sent"].includes(event);
+ const isAck=["message.ack","message.failed"].includes(event);
+ const individual=Boolean(originalChat)&&data.isGroup!==true&&data.isStatusBroadcast!==true;
+ const validMessage=isMessage&&data.fromMe===(event==="message.sent")&&Number.isFinite(Number(data.timestamp))&&Number(data.timestamp)>0&&Number(data.timestamp)*1000<=Date.now()+300000&&Boolean(bounded(data.messageId||data.id,300));
+ // Avoid external calls on replay, group traffic or malformed messages.
+ if(await db.commercialWhatsAppEvent.findUnique({where:{id},select:{id:true}}))return {duplicate:true};
+ if(individual&&(validMessage||isAck)&&originalChat.endsWith("@lid")){
   const direct=await matchChat(db,account,originalChat);
-  if(!direct)identity=await resolvePhone(originalChat);
+  if(!direct||(!direct.conflict&&!direct.leadId))identity=await resolvePhone(originalChat);
+ }
+ // Query the same CRM repository as the lead workspace, outside the transaction.
+ // Lookup failure is retryable (503), not evidence that the contact is unknown.
+ if(individual&&validMessage){
+  const known=await matchChat(db,account,originalChat,identity.phone);
+  const phone=identity.phone||originalChat;
+  if(!known?.conflict&&!known?.leadId&&phone.endsWith("@c.us")){
+   crmIds=await lookupCRM(phone);
+   if(!Array.isArray(crmIds)||crmIds.some(id=>typeof id!=="string"||!id))throw Error("Resposta inválida do repositório CRM.");
+  }
  }
  return db.$transaction(async tx=>{
   if(await tx.commercialWhatsAppEvent.findUnique({where:{id}}))return {duplicate:true};
@@ -66,7 +82,7 @@ export async function acceptWebhook(db,account,payload,{resolvePhone=resolveWebh
   if(data.fromMe!==(event==="message.sent"))return ignored("unexpected_direction");
   const messageAt=new Date(Number(data.timestamp)*1000);
   if(!Number.isFinite(messageAt.getTime())||messageAt.getTime()<=0||messageAt.getTime()>Date.now()+300000)return ignored("invalid_message_timestamp");
-  const match=await matchChat(tx,account,originalChat,identity.phone);
+  const match=await matchChat(tx,account,originalChat,identity.phone,crmIds);
   if(match?.conflict)return ignored("conflicting_lead_mapping");
   if(!match)return ignored(originalChat.endsWith("@lid")?(identity.phone?"lid_phone_not_in_crm":identity.reason||"lid_unresolved"):"chat_not_in_crm");
   const direction=event==="message.received"?"in":"out";

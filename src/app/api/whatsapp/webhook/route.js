@@ -3,6 +3,8 @@ import {prisma} from "../../../../lib/prisma.js";
 import {commercialAccountId,openwaConnectionId} from "../../../../services/whatsapp/accountIdentity.js";
 import {verifyWebhook,parseWebhook} from "../../../../services/whatsapp/webhookSecurity.js";
 import {acceptWebhook} from "../../../../services/whatsapp/webhookEvents.js";
+import {findCRMPhoneMatches} from "../../../../services/whatsapp/webhookIdentity.js";
+import {listLeads} from "../../../../repositories/leadRepository.js";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
 const MAX=1024*1024;
@@ -17,7 +19,7 @@ export async function POST(request){
  let event;
  try{event=parseWebhook(raw,{connectionId:openwaConnectionId(),eventHeader:request.headers.get("x-openwa-event"),keyHeader:request.headers.get("x-openwa-idempotency-key")})}
  catch{return NextResponse.json({error:"Evento não aceito."},{status:400})}
- try{const result=await acceptWebhook(prisma,commercialAccountId(),event);return NextResponse.json({ok:true,stored:!!result.stored,duplicate:!!result.duplicate,ignored:!!result.ignored,...(result.reason?{reason:result.reason}:{})})}
+ try{const result=await acceptWebhook(prisma,commercialAccountId(),event,{lookupCRM:async phone=>findCRMPhoneMatches(await listLeads(),phone)});return NextResponse.json({ok:true,stored:!!result.stored,duplicate:!!result.duplicate,ignored:!!result.ignored,...(result.reason?{reason:result.reason}:{})})}
  catch(error){console.error("[webhook] Falha de persistência",error.code||error.name);return NextResponse.json({error:"Evento não persistido; tente novamente."},{status:503})}
 }
 export async function GET(){

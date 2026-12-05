@@ -23,3 +23,12 @@ test("LID só é convertido por resposta explícita do gateway",async()=>{
  assert.equal(result.phone,"5551999990001@c.us");
  const bad=await resolveWebhookPhone(lid,{settings,request:async()=>Response.json({contactId:"other@lid",phone:"5551999990001"})});assert.equal(bad.phone,"");
 });
+
+import {findCRMPhoneMatches} from "../src/services/whatsapp/webhookIdentity.js";
+test("busca CRM por telefone exato, prioriza WhatsApp corrigido e não adivinha LID",()=>{
+ const leads=[{id:"a",whatsapp:"(51) 99999-0001"},{id:"b",phone:"+55 51 99999-0001",whatsapp:"51999990002"},{id:"c",phone:"(51) 99999-0001"},{id:"d",phone:"5199990001"}];
+ assert.deepEqual(findCRMPhoneMatches(leads,"5551999990001@c.us"),["a","c"]);
+ assert.deepEqual(findCRMPhoneMatches(leads,"5551999990002@s.whatsapp.net"),["b"]);
+ assert.deepEqual(findCRMPhoneMatches(leads,"5551999990001@lid"),[]);
+ assert.deepEqual(findCRMPhoneMatches(leads,"5551999990003@c.us"),[]);
+});
