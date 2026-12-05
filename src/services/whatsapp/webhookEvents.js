@@ -29,8 +29,9 @@ async function matchChat(db,account,chat,verifiedPhone="",crmIds=[]){
  const capture=first?.sessionId===account&&(linkedIds.length>0||aliases.includes(first.chatId))?first:null;
  return {leadId,capture,recovery};
 }
-export async function acceptWebhook(db,account,payload,{resolvePhone=resolveWebhookPhone,lookupCRM=async()=>[]}={}){
+export async function acceptWebhook(db,account,payload,{resolvePhone=resolveWebhookPhone,lookupCRM=async()=>[],source="webhook",expectedLeadId=null}={}){
  const {event,sessionId:connectionId,data,at,idempotencyKey}=payload;
+ if(!["webhook","archive","manual"].includes(source))throw Error("Origem inválida.");
  const id=eventId(account,connectionId,idempotencyKey);
  const originalChat=canonicalChat(data.chatId);
  let identity={phone:"",reason:""},crmIds=[];
@@ -49,14 +50,14 @@ export async function acceptWebhook(db,account,payload,{resolvePhone=resolveWebh
  if(individual&&validMessage){
   const known=await matchChat(db,account,originalChat,identity.phone);
   const phone=identity.phone||originalChat;
-  if(!known?.conflict&&!known?.leadId&&phone.endsWith("@c.us")){
+  if(!known?.conflict&&(!known?.leadId||expectedLeadId||source==="archive")&&phone.endsWith("@c.us")){
    crmIds=await lookupCRM(phone);
    if(!Array.isArray(crmIds)||crmIds.some(id=>typeof id!=="string"||!id))throw Error("Resposta inválida do repositório CRM.");
   }
  }
  return db.$transaction(async tx=>{
   if(await tx.commercialWhatsAppEvent.findUnique({where:{id}}))return {duplicate:true};
-  const base={id,accountId:account,connectionId,event,occurredAt:at};
+  const base={id,accountId:account,connectionId,event,occurredAt:at,source};
   if(event==="test"){await tx.commercialWhatsAppEvent.create({data:base});return {stored:true};}
   if(event.startsWith("session.")){
    let detail="";
@@ -70,7 +71,7 @@ export async function acceptWebhook(db,account,payload,{resolvePhone=resolveWebh
   // Store only anonymous diagnostic metadata for rejected message events.
   // No chat IDs, message IDs, phone numbers or content are kept for unmatched contacts.
   async function ignored(reason){
-   await tx.commercialWhatsAppEvent.create({data:{...base,event:"diagnostic."+event,detail:reason}});
+   if(source==="webhook")await tx.commercialWhatsAppEvent.create({data:{...base,event:"diagnostic."+event,detail:reason}});
    return {ignored:true,reason};
   }
   const messageId=bounded(data.messageId||data.id,300),chat=identity.phone||originalChat;
@@ -92,24 +93,45 @@ export async function acceptWebhook(db,account,payload,{resolvePhone=resolveWebh
   const match=await matchChat(tx,account,originalChat,identity.phone,crmIds);
   if(match?.conflict)return ignored(match.reason||"conflicting_lead_mapping");
   if(!match)return ignored(originalChat.endsWith("@lid")?(identity.phone?"lid_phone_not_in_crm":identity.reason||"lid_unresolved"):"chat_not_in_crm");
+  if(expectedLeadId&&match.leadId!==expectedLeadId)return ignored("selected_lead_mismatch");
   const direction=event==="message.received"?"in":"out";
-  // Message id dedupe across reconnections; no raw personal or group payload storage.
-  if(await tx.commercialWhatsAppEvent.findFirst({where:{accountId:account,chatId:chat,messageId,direction}}))return {duplicate:true};
-  const body=bounded(data.body,4000),category=direction==="in"?classifyReply(body):"";
+  const scope={accountId:account,direction,OR:[{chatId:{in:[...new Set([chat,...chatAliases(originalChat),...chatAliases(identity.phone)])]}},...(match.leadId?[{leadId:match.leadId}]:[])]};
+  const body=bounded(data.body,4000),category=direction==="in"?(body.trim()?classifyReply(body):"non_text_reply"):"";
+  if(await tx.commercialWhatsAppEvent.findFirst({where:{...scope,messageId}}))return {duplicate:true};
+  // A pasted message has no WhatsApp ID. Only reconcile an exact, unique
+  // timestamp/direction/body match, never merge two distinct real messages.
+  const exact={...scope,occurredAt:messageAt,body};
+  if(source==="manual"){
+   if(await tx.commercialWhatsAppEvent.findFirst({where:exact}))return {duplicate:true};
+  }else if(body.trim()){
+   const manual=await tx.commercialWhatsAppEvent.findMany({where:{...exact,source:"manual"},take:2});
+   const real=await tx.commercialWhatsAppEvent.findFirst({where:{...exact,source:{not:"manual"}}});
+   if(manual.length===1&&!real){
+    await tx.commercialWhatsAppEvent.update({where:{id:manual[0].id},data:{messageId,chatId:chat,source:"manual+"+source}});
+    return {duplicate:true,reconciled:true};
+   }
+  }
   await tx.commercialWhatsAppEvent.create({data:{...base,occurredAt:messageAt,chatId:chat,leadId:match.leadId,messageId,direction,body,detail:category}});
   if(direction==="in"){
-   for(const [channel,first] of [["capture",match.capture],...match.recovery.map(row=>["recovery",row])]){
+   const channels=[["capture",match.capture],...match.recovery.map(row=>["recovery",row])];
+   // A CRM conversation can exist without an automated first-contact approval.
+   if(match.leadId&&!match.capture?.sentAt){
+    const previousOutgoing=await tx.commercialWhatsAppEvent.findFirst({where:{accountId:account,leadId:match.leadId,direction:"out",occurredAt:{lte:messageAt}},orderBy:{occurredAt:"desc"},select:{body:true}});
+    channels[0]=["capture",{chatId:chat,sentAt:messageAt,messageText:previousOutgoing?.body||""}];
+   }
+   for(const [channel,first] of channels){
     if(!first||!first.sentAt||messageAt.getTime()<first.sentAt.getTime()-10000)continue;
     const where={sessionId_channel_chatId:{sessionId:account,channel,chatId:first.chatId}};
     const previous=await tx.outreachObservation.findUnique({where});
     if(!previous?.replyAt||messageAt>=previous.replyAt){
      const update={status:"replied",category,evidence:body.slice(0,500),replyAt:messageAt,checkedAt:new Date(),lastError:"",aiCategory:"",aiReasoning:"",aiRecommendation:"",aiAnalyzedReplyAt:null};
      // A recorded opt-out is not erased by a later generic reply.
-     if(previous&&["opt_out","not_interested"].includes(previous.category))update.category=previous.category;
+     if(previous&&["opt_out","not_interested","refusal"].includes(previous.category))update.category=previous.category;
+     if(previous&&["opt_out","not_interested","refusal"].includes(previous.aiCategory))update.aiCategory=previous.aiCategory;
      await tx.outreachObservation.upsert({where,create:{sessionId:account,channel,chatId:first.chatId,leadId:match.leadId,messageText:first.messageText||"",...update},update});
     }
     const model=channel==="capture"?tx.captureFollowup:tx.recoverySecondAttempt;
-    await model.updateMany({where:{sessionId:account,chatId:first.chatId,status:{in:["waiting","review","approved","blocked"]}},data:{status:"closed",reason:"Resposta recebida via webhook; não enviar acompanhamento automático."}});
+    await model.updateMany({where:{sessionId:account,chatId:first.chatId,status:{in:["waiting","review","approved","blocked"]}},data:{status:"closed",reason:"Resposta registrada na conversa; não enviar acompanhamento automático."}});
    }
   }
   return {stored:true,leadId:match.leadId,direction};

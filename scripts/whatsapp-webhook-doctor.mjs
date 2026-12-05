@@ -10,6 +10,7 @@ try{
  const port=Number(process.env.LEADFLOW_DEV_PORT||3000),connectionId=openwaConnectionId();
  let receiver;try{const res=await fetch("http://127.0.0.1:"+port+"/api/whatsapp/webhook",{signal:AbortSignal.timeout(8000)});receiver={httpStatus:res.status,...await res.json()}}catch{receiver={reachable:false}}
  const accountId=commercialAccountId();
+ const sources=await db.commercialWhatsAppEvent.groupBy({by:["source"],where:{accountId,direction:{in:["in","out"]}},_count:{_all:true}});
  const groups=await db.commercialWhatsAppEvent.groupBy({by:["event"],where:{accountId,event:{not:{startsWith:"diagnostic."}}},_count:{_all:true}});
  const ignored=await db.commercialWhatsAppEvent.groupBy({by:["event","detail"],where:{accountId,connectionId,event:{startsWith:"diagnostic."}},_count:{_all:true}});
  let subscriptions;
@@ -32,7 +33,7 @@ try{
   }catch(error){mappingConflicts={error:"Não foi possível consultar todos os vínculos e o CRM; nenhuma alteração realizada."};}
  }
  const latestTest=await db.commercialWhatsAppEvent.findFirst({where:{accountId,connectionId,event:"test"},orderBy:{receivedAt:"desc"},select:{receivedAt:true}});
- const latestMessage=await db.commercialWhatsAppEvent.findFirst({where:{accountId,connectionId,event:{in:["message.received","message.sent"]}},orderBy:{receivedAt:"desc"},select:{receivedAt:true,event:true}});
- console.log(JSON.stringify({receiver,lastSignedTest:latestTest?.receivedAt||null,lastMessage:latestMessage,totals:groups.map(g=>({event:g.event,count:g._count._all})),subscriptions,...(mappingConflicts?{mappingConflicts}:{}),ignoredMessages:ignored.map(g=>({event:g.event.replace("diagnostic.",""),reason:g.detail,count:g._count._all}))},null,2));
+ const latestMessage=await db.commercialWhatsAppEvent.findFirst({where:{accountId,connectionId,source:"webhook",event:{in:["message.received","message.sent"]}},orderBy:{receivedAt:"desc"},select:{receivedAt:true,event:true}});
+ console.log(JSON.stringify({receiver,lastSignedTest:latestTest?.receivedAt||null,lastMessage:latestMessage,totals:groups.map(g=>({event:g.event,count:g._count._all})),sources:sources.map(g=>({source:g.source,count:g._count._all})),subscriptions,...(mappingConflicts?{mappingConflicts}:{}),ignoredMessages:ignored.map(g=>({event:g.event.replace("diagnostic.",""),reason:g.detail,count:g._count._all}))},null,2));
  if(!receiver.configured||receiver.httpStatus!==200||!latestTest)process.exitCode=1;
 }finally{await db.$disconnect()}

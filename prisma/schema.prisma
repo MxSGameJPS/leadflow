@@ -336,6 +336,7 @@ model CaptureFollowup {
 
 model CommercialWhatsAppEvent {
  id String @id
+ source String @default("webhook")
  accountId String
  connectionId String
  event String
@@ -361,4 +362,22 @@ model CommercialAIExecution {
  resultJson String
  createdAt DateTime @default(now())
  @@index([leadId,createdAt])
+}
+
+model CommercialConversationSync {
+ accountId String
+ connectionId String
+ scope String
+ cursorAt DateTime?
+ lastAttemptAt DateTime?
+ lastCompletedAt DateTime?
+ resultJson String @default("{}")
+ @@id([accountId,connectionId,scope])
+}
+model CommercialConversationVerification {
+ accountId String
+ connectionId String
+ chatId String
+ verifiedAt DateTime
+ @@id([accountId,connectionId,chatId])
 }
