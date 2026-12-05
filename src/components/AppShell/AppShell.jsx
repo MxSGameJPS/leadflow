@@ -22,6 +22,7 @@ const ITEMS = [
   { href: "/criar-site", icon: "+", label: "Criar site" },
   { href: "/perfil", icon: "◉", label: "Perfil" },
   { href: "/configuracoes/comercial", icon: "R$", label: "Tabela comercial" },
+  { href: "/configuracoes/whatsapp", icon: "↻", label: "WhatsApp" },
 ];
 
 export default function AppShell({ children }) {

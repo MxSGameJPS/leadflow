@@ -333,3 +333,51 @@ model CaptureFollowup {
  @@index([sessionId,status,eligibleAt])
  @@index([sessionId,dayKey])
 }
+
+model CommercialWhatsAppEvent {
+ id String @id
+ source String @default("webhook")
+ accountId String
+ connectionId String
+ event String
+ chatId String @default("")
+ leadId String?
+ messageId String @default("")
+ direction String @default("")
+ body String @default("")
+ detail String @default("")
+ occurredAt DateTime
+ receivedAt DateTime @default(now())
+ @@index([accountId,leadId,occurredAt])
+ @@index([accountId,chatId,direction,occurredAt])
+ @@index([accountId,connectionId,event,occurredAt])
+ @@index([accountId,messageId])
+}
+
+model CommercialAIExecution {
+ id String @id @default(cuid())
+ leadId String
+ kind String
+ auditJson String
+ resultJson String
+ createdAt DateTime @default(now())
+ @@index([leadId,createdAt])
+}
+
+model CommercialConversationSync {
+ accountId String
+ connectionId String
+ scope String
+ cursorAt DateTime?
+ lastAttemptAt DateTime?
+ lastCompletedAt DateTime?
+ resultJson String @default("{}")
+ @@id([accountId,connectionId,scope])
+}
+model CommercialConversationVerification {
+ accountId String
+ connectionId String
+ chatId String
+ verifiedAt DateTime
+ @@id([accountId,connectionId,chatId])
+}

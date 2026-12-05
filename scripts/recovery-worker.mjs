@@ -1,3 +1,6 @@
+import {getRecordedReply,hasRecordedReply,hasRecordedRefusal} from "../src/services/whatsapp/webhookEvents.js";
+import {ensurePreviewOffer} from "../src/services/capture/approaches.js";
+import {isExplicitInvalidRecipient,isRecipientResolutionFailure,classifyCaptureRejection,checkDispatchConnection,requireDispatchConnection,markDispatchAttempt,suspendAfterUncertain} from "../src/services/whatsapp/dispatchSafety.js";
 import {commercialAccountId,openwaConnectionId} from "../src/services/whatsapp/accountIdentity.js";
 import {hasOtherSessionData} from "../src/services/whatsapp/sessionContinuity.js";
 import fs from "node:fs";
@@ -64,9 +67,9 @@ async function globalState(){
  const lastSecond=await prisma.recoverySecondAttempt.findFirst({where:{sessionId,status:"sent"},orderBy:{sentAt:"desc"},select:{sentAt:true,chatId:true}});
  const initialCaptureLatest=await prisma.captureApproval.findFirst({where:{sessionId,sentAt:{not:null}},orderBy:{sentAt:"desc"},select:{sentAt:true,chatId:true}});
  const followupLatest=await prisma.captureFollowup.findFirst({where:{sessionId,status:"sent"},orderBy:{sentAt:"desc"},select:{sentAt:true,chatId:true}});
- const captureLatest=followupLatest?.sentAt>initialCaptureLatest?.sentAt?followupLatest:initialCaptureLatest;
- const latestRecovery=lastSecond?.sentAt>recoveryLatest?.sentAt?lastSecond:recoveryLatest;
- const latest=(!captureLatest?.sentAt||latestRecovery?.sentAt>captureLatest.sentAt)?latestRecovery:captureLatest;
+ const captureLatest=[initialCaptureLatest,followupLatest].filter(row=>row?.sentAt).sort((a,b)=>b.sentAt-a.sentAt)[0];
+ const latestRecovery=[recoveryLatest,lastSecond].filter(row=>row?.sentAt).sort((a,b)=>b.sentAt-a.sentAt)[0];
+ const latest=[captureLatest,latestRecovery].filter(row=>row?.sentAt).sort((a,b)=>b.sentAt-a.sentAt)[0];
  const latestFromRecovery=latest===latestRecovery;
  let lastReplyAt=null;
  if(latestFromRecovery&&latest?.chatId){
@@ -75,13 +78,16 @@ async function globalState(){
  }
  return {recoveryCount,captureCount,latest,lastReplyAt,latestFromRecovery};
 }
+let aiRetryAt=0;
 async function captureOne(){
+ if(Date.now()<aiRetryAt)return;
  if(new Date().getDay()===0)return;
  if(!captureRunning())return;
+ if(!await requireDispatchConnection())return;
  const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();
  if(!sessionId||!base||!key){console.warn("[captação] Configuração OpenWA incompleta; sem envio.");return;}
  const conflict=await prisma.recoveryDispatch.count({where:{sessionId,status:"sending"}});
- const captureConflict=await prisma.captureApproval.count({where:{sessionId,status:"sending"}})+await prisma.captureFollowup.count({where:{sessionId,status:{in:["sending","uncertain"]}}});
+ const captureConflict=await prisma.captureApproval.count({where:{sessionId,status:"sending"}})+await prisma.captureFollowup.count({where:{sessionId,status:"sending"}})+await prisma.recoverySecondAttempt.count({where:{sessionId,status:"sending"}});
  // Tentativas incertas ficam isoladas por lead e nunca voltam a "approved" automaticamente.
  // Somente um envio efetivamente em andamento bloqueia novo despacho.
  if(conflict||captureConflict){console.error("[captação] Há envio em andamento; aguardando conclusão antes do próximo lead.");return}
@@ -108,6 +114,9 @@ async function captureOne(){
   }
   const linkedChats=await prisma.whatsAppLeadLink.findMany({where:{leadId:item.leadId},select:{chatId:true}});
   const knownChatIds=[item.chatId,...linkedChats.map(link=>link.chatId)];
+  if(await hasRecordedRefusal(prisma,sessionId,item.chatId,item.leadId)||await prisma.commercialWhatsAppEvent.findFirst({where:{accountId:sessionId,leadId:item.leadId,direction:{in:["in","out"]}},select:{id:true}})||await hasRecordedReply(prisma,sessionId,item.chatId,item.approvedAt,item.leadId)){
+   await prisma.captureApproval.updateMany({where:{id:item.id,status:"approved"},data:{status:"message_review",errorReason:"Resposta ou recusa registrada via webhook."}});await syncCaptureStageSafely(item.leadId,"message_review");continue;
+  }
   const recovery=await prisma.recoveryDecision.count({where:{sessionId,chatId:{in:knownChatIds}}});
   const previouslySent=await prisma.recoveryDispatch.count({where:{sessionId,chatId:{in:knownChatIds}}});
   if(recovery||previouslySent){
@@ -133,15 +142,24 @@ async function captureOne(){
   try{
    if(item.approachVariant?.startsWith("auto_")){
     outgoingText=await prepareAutonomousCaptureMessage(item);
-    await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{messageText:outgoingText}});
    }
+   outgoingText=ensurePreviewOffer(outgoingText);
+   await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{messageText:outgoingText}});
   }catch(error){
-   await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"message_review",errorReason:"Falha ao preparar mensagem; revise antes do envio."}});
+   if(error.name==="SpecialistError"){
+    await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"approved",errorReason:"IA temporariamente indisponível; nova tentativa de preparação agendada."}});
+    aiRetryAt=Date.now()+5*60*1000;
+    console.warn("[captação IA] Fila preservada:",error.message);return;
+   }
+   await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"message_review",errorReason:error.name==="CommercialReviewError"?("Revisão comercial: "+(error.result?.review?.reasons||[]).join(" ").slice(0,450)):"Falha ao preparar mensagem; revise antes do envio."}});
    await syncCaptureStageSafely(item.leadId,"message_review");
    console.error("[captação] Falha antes do envio; revisar mensagem:",error.message);
    return;
   }
+  if(!captureRunning()||!await requireDispatchConnection()||!captureRunning()||!getRecoveryRest().working||(["black_friday","auto_black_friday"].includes(item.approachVariant)&&!captureCampaignActive())){await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"approved"}});return;}
+  if(await hasRecordedRefusal(prisma,sessionId,item.chatId,item.leadId)||await prisma.commercialWhatsAppEvent.findFirst({where:{accountId:sessionId,leadId:item.leadId,direction:{in:["in","out"]}},select:{id:true}})||await hasRecordedReply(prisma,sessionId,item.chatId,item.approvedAt,item.leadId)){await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"message_review",errorReason:"Resposta ou recusa registrada antes do envio."}});await syncCaptureStageSafely(item.leadId,"message_review");return;}
   console.log("[captação] Enviando contato autorizado:",item.leadId);
+  markDispatchAttempt();
   try{
    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
    let response;
@@ -153,7 +171,11 @@ async function captureOne(){
     let detail="";
     try{const payload=await response.json();detail=String(payload?.error?.message||payload?.message||payload?.error||"").slice(0,250)}catch{}
     const failure=new Error("OpenWA HTTP "+response.status+(detail?": "+detail:""));
-    if([400,404,422].includes(response.status)&&/(invalid (?:phone|number|recipient|chat)|(?:number|phone|recipient) (?:is )?(?:invalid|not on whatsapp|does not exist)|not a whatsapp user|wid not found|chat id invalid)/i.test(detail))failure.code="INVALID_DESTINATION";
+    if(isExplicitInvalidRecipient(response.status,detail)||isRecipientResolutionFailure(response.status,detail)){
+     const classification=classifyCaptureRejection(response.status,detail,(await checkDispatchConnection()).ready);
+     if(classification==="invalid_number")failure.code="INVALID_DESTINATION";
+     if(classification==="number_review")failure.code="RECIPIENT_UNRESOLVED";
+    }
     throw failure;
    }
    // Uma resposta HTTP 2xx com erro explícito também não confirma entrega.
@@ -164,7 +186,7 @@ async function captureOne(){
     if(payload&&(payload.success===false||payload.ok===false||payload.error)){
      const reason=String(payload.error?.message||payload.error||payload.message||"Falha no despacho").slice(0,250);
      const err=new Error(reason);
-     if(/(?:invalid|not registered|not on whatsapp|does not exist|not a whatsapp user|wid not found)/i.test(reason))err.code="INVALID_DESTINATION";
+     // Unstructured 2xx errors are ambiguous; do not classify as invalid recipient.
      throw err;
     }
    }
@@ -173,11 +195,13 @@ async function captureOne(){
    await syncCaptureStageSafely(item.leadId,"sent");
    console.log("[captação] Confirmado:",item.leadId);
   }catch(e){
-   const invalid=e.code==="INVALID_DESTINATION";
-   const status=invalid?"invalid_number":"uncertain";
-   const changed=await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status,errorReason:invalid?"OpenWA confirmou destinatário inválido.":"Resultado do envio incerto; confira o WhatsApp antes de nova tentativa."}}).catch(()=>null);
+   const invalid=e.code==="INVALID_DESTINATION",unresolved=e.code==="RECIPIENT_UNRESOLVED";
+   const status=invalid?"invalid_number":unresolved?"number_review":"uncertain";
+   const errorReason=invalid?"OpenWA confirmou destinatário inválido.":unresolved?"OpenWA não conseguiu localizar o destinatário. O número pode não estar registrado ou a sessão pode não ter uma conversa existente. Confira o número antes de reaprovar.":"Resultado do envio incerto; confira o WhatsApp antes de nova tentativa.";
+   const changed=await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status,errorReason}}).catch(()=>null);
    if(changed?.count)await syncCaptureStageSafely(item.leadId,status);
-   console.error(invalid?"[captação] Número inválido confirmado — corrigir CRM:":"[captação] Resultado incerto — não repetir automaticamente:",e.message);
+   if(status==="uncertain"||!changed?.count)suspendAfterUncertain(e.message);
+   console.error(invalid?"[captação] Número inválido confirmado — corrigir CRM:":unresolved?"[captação] Destinatário não localizado — revisão individual, sem suspender a conexão:":"[captação] Resultado incerto — não repetir automaticamente:",e.message);
   }
   return;
  }
@@ -185,6 +209,7 @@ async function captureOne(){
 // Disabled unless explicitly opted in. This process never generates or approves messages.
 async function dispatchOne(){
  if(!recoveryRunning()||new Date().getDay()===0)return;
+ if(!await requireDispatchConnection())return;
  const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,"");
  const key=process.env.OPENWA_API_KEY?.trim();
  if(!base||!key){console.error("[envio] OpenWA não configurado.");return}
@@ -201,6 +226,7 @@ async function dispatchOne(){
  let candidate=null;
  for(const item of reservations){
   const decision=await prisma.recoveryDecision.findUnique({where:{id:item.decisionId}});
+  if(await hasRecordedRefusal(prisma,sessionId,item.chatId)||await hasRecordedReply(prisma,sessionId,item.chatId,item.createdAt)){console.warn("[recuperação] Reserva com resposta ou recusa posterior; revisão necessária:",item.id);continue;}
   if(decision?.status==="message_approved"&&decision.consentConfirmed&&!decision.sentAt&&decision.messageText===item.messageSnapshot){
    candidate=item;break;
   }
@@ -214,16 +240,19 @@ async function dispatchOne(){
  const snapshot=latest?await prisma.recoveryFollowupSnapshot.findUnique({where:{sessionId_chatId:{sessionId,chatId:latest.chatId}},select:{latestReplyAt:true}}):null;
  let lastReplyAt=snapshot?.latestReplyAt;
  if(latest?.sentAt&&(!lastReplyAt||new Date(lastReplyAt)<=latest.sentAt)){
-  try{lastReplyAt=await findLatestLiveReply(latest.chatId,latest.sentAt)}catch(e){console.error("[envio] Não foi possível confirmar resposta:",e.message);return}
+  try{lastReplyAt=await findLatestLocalReply(latest.chatId,latest.sentAt)}catch(e){console.error("[envio] Não foi possível confirmar resposta:",e.message);return}
  }
  const shared=await globalState();
  const schedule=getRecoveryRest({lastSentAt:shared.latest?.sentAt,lastReplyAt:shared.latestFromRecovery?lastReplyAt:null});
  if(!schedule.working||schedule.resting)return;
  if(!getRecoveryRest({lastSentAt:shared.latest?.sentAt,lastReplyAt:shared.latestFromRecovery?lastReplyAt:null}).working)return;
  // SQLite updateMany is our atomic claim; never retry sending/uncertain records.
+ if(!recoveryRunning()||!await requireDispatchConnection()||!recoveryRunning()||!getRecoveryRest().working)return;
+ if(await hasRecordedRefusal(prisma,sessionId,candidate.chatId)||await hasRecordedReply(prisma,sessionId,candidate.chatId,candidate.createdAt))return;
  const claimed=await prisma.recoveryDispatch.updateMany({where:{id:candidate.id,status:"reserved"},data:{status:"sending",dayKey:day}});
  if(claimed.count!==1)return;
  console.log("[envio] Mensagem aprovada reservada, destino:",candidate.chatId);
+ markDispatchAttempt();
  try{
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
   let response;
@@ -242,24 +271,14 @@ async function dispatchOne(){
   console.log("[envio] Confirmado:",candidate.chatId);
  }catch(e){
   await prisma.recoveryDispatch.update({where:{id:candidate.id},data:{status:"uncertain"}}).catch(()=>{});
+  suspendAfterUncertain(e.message);
   console.error("[envio] RESULTADO INCERTO. Envio automático bloqueado até revisão:",e.message);
  }
 }
 
-async function findLatestLiveReply(chatId,sentAt){
- const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();
- if(!base||!key)return null;
- const url=new URL(`${base}/api/sessions/${encodeURIComponent(openwaConnectionId())}/messages/${encodeURIComponent(chatId)}/history`);
- url.searchParams.set("limit","100");url.searchParams.set("includeMedia","false");
- const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
- try{
-  const res=await fetch(url,{headers:{"X-API-Key":key,Accept:"application/json"},signal:controller.signal,cache:"no-store"});
-  if(!res.ok)throw Error("OpenWA HTTP "+res.status);
-  const payload=await res.json(),rows=Array.isArray(payload)?payload:Array.isArray(payload?.messages)?payload.messages:[];
-  const replies=rows.filter(m=>m.chatId===chatId&&!m.isGroup&&m.fromMe===false&&Number.isFinite(m.timestamp)&&m.timestamp>sentAt.getTime()/1000);
-  if(!replies.length)return null;
-  return new Date(Math.max(...replies.map(m=>m.timestamp))*1000);
- }finally{clearTimeout(timer)}
+async function findLatestLocalReply(chatId,sentAt){
+ const recorded=await getRecordedReply(prisma,sessionId,chatId,sentAt);
+ return recorded?.occurredAt||null;
 }
 let lastOutreachScan=0;
 let lastSocialCycle=0;
@@ -280,7 +299,7 @@ async function check(){
  if(await hasOtherSessionData(prisma,sessionId)){console.warn("[expediente] Histórico de sessões antigas encontrado. Envios bloqueados até migração da conta: npm run whatsapp:account");return;}
  if(sessionId&&Date.now()-lastOutreachScan>5*60*1000){
   lastOutreachScan=Date.now();
-  try{const result=await pollOutreachReplies({sessionId,limit:5});console.log("[inteligência] Monitoramento de respostas:",JSON.stringify(result));}
+  try{const result=await pollOutreachReplies({sessionId});console.log("[inteligência] Respostas no histórico local:",JSON.stringify(result));}
   catch(e){console.error("[inteligência] Monitoramento indisponível:",e.message)}
  }
  if(!sessionId){console.log("[expediente] OPENWA_SESSION_ID ausente.");return;}
@@ -292,7 +311,7 @@ async function check(){
  let lastReplyAt=snapshot?.latestReplyAt;
  if(latest?.sentAt&&(!lastReplyAt||new Date(lastReplyAt)<=latest.sentAt)){
   try{
-   const live=await findLatestLiveReply(latest.chatId,latest.sentAt);
+   const live=await findLatestLocalReply(latest.chatId,latest.sentAt);
    if(live){lastReplyAt=live;
     await prisma.recoveryFollowupSnapshot.updateMany({where:{sessionId,chatId:latest.chatId},data:{latestReplyAt:live}}); 
    }
@@ -301,7 +320,7 @@ async function check(){
  const shared=await globalState();
  const state=getRecoveryRest({lastSentAt:shared.latest?.sentAt,lastReplyAt:shared.latestFromRecovery?lastReplyAt:null});
  const pending=await prisma.recoveryDispatch.count({where:{sessionId,status:"reserved"}});
- if(state.working&&!state.resting){
+ if(state.working&&!state.resting&&(captureRunning()||recoveryRunning())&&await requireDispatchConnection()){
   if(recoveryRunning()&&pending>0&&shared.recoveryCount<10)await dispatchOne();
   if(captureCanDispatch(shared.captureCount))await captureOne();
   if(captureCanDispatch(shared.captureCount))await dispatchCaptureFollowup(sessionId);

@@ -5,6 +5,7 @@ import {CAPTURE_DAILY_LIMIT,getCaptureDailyUsage} from "../../services/capture/d
 import { BRL } from "../../services/leads/format.js";
 import { isPossibleWhatsApp } from "../../services/places/googlePlaces.js";
 import styles from "./dashboard.module.css";
+import ConversationRecovery from "../../components/ConversationRecovery/ConversationRecovery.jsx";
 
 export const dynamic = "force-dynamic";
 
@@ -79,6 +80,7 @@ export default async function DashboardPage() {
         <div className={styles.headerActions}><a href="/inteligencia-comercial">Inteligência Comercial</a><a href="/leads">Importar leads</a><a className={styles.primary} href="/crm">Abrir CRM</a></div>
       </header>
 
+      <ConversationRecovery/>
       <section className={styles.agentSection} aria-label="Operação dos agentes">
         <div className={styles.sectionHead}><div><h2>Mensagens dos agentes</h2><p>Envios confirmados pelo LeadFlow · {operations.dayKey.split("-").reverse().join("/")}</p></div><span className={styles.agentHint}>Captação: 20/dia · Recuperação: 10/dia</span></div>
         <div className={styles.agentGrid}>

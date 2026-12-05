@@ -2,7 +2,7 @@ const text=(value,max=130)=>String(value||"").trim().slice(0,max);
 const variants=[
  {id:"diagnostico",label:"Diagnóstico consultivo"},
  {id:"oportunidade",label:"Oportunidade de contato"},
- {id:"autoridade",label:"Autoridade e exemplos"},
+ {id:"autoridade",label:"Autoridade profissional"},
  {id:"black_friday",label:"Black Friday R$ 500 + prévia gratuita"}
 ];
 export const CAPTURE_APPROACHES=variants;
@@ -35,7 +35,7 @@ export function buildCaptureMessage(lead,variant=captureApproachForLead(lead)){
   const options=[
    `Oi! Tudo bem? Vi ${company} no Google e tive uma ideia para ajudar novos clientes a ${benefit}. Posso te mostrar uma prévia gratuita, sem compromisso?`,
    `Olá! Sou Saulo, desenvolvedor. Tenho uma ideia de página para ${company} que pode ajudar clientes a ${benefit}. Posso preparar uma prévia gratuita para você avaliar?`,
-   `Oi, tudo bem? Gostaria de te mostrar uma ideia para facilitar que novos clientes ${benefit} em ${company}. Posso preparar uma prévia gratuita, sem compromisso?`
+   `Oi, tudo bem? Gostaria de te mostrar uma ideia para facilitar que novos clientes ${benefit} em ${company}. Posso preparar uma prévia gratuita para vocês, sem compromisso?`
   ];
   return options[seed%options.length];
  }
@@ -43,8 +43,22 @@ export function buildCaptureMessage(lead,variant=captureApproachForLead(lead)){
  const city=text(lead.city,70);
  const context=segment?` do setor de ${segment}`:city?` de ${city}`:"";
  const benefit=captureSegmentBenefit(lead);
- const page="https://www.saulopavanello.com.br/previas";
- if(variant==="diagnostico")return `Olá! Tudo bem? Sou Saulo Pavanello, desenvolvedor de sites e sistemas. Estou entrando em contato com ${name}${context} e queria fazer uma pergunta: como vocês organizam hoje as informações sobre os serviços e o primeiro contato com clientes? Uma página própria pode ${benefit}. Se fizer sentido, posso explicar por aqui. Alguns exemplos do meu trabalho: ${page}`;
- if(variant==="oportunidade")return `Olá, tudo bem? Meu nome é Saulo Pavanello. Estou entrando em contato porque trabalho com páginas que ajudam negócios como ${name} a ${benefit}. Posso te mostrar uma possibilidade simples para o negócio, sem compromisso? Aqui estão algumas prévias do que desenvolvo: ${page}`;
- return `Olá! Sou Saulo Pavanello, trabalho com desenvolvimento de sites e sistemas. Estou apresentando meu trabalho para negócios${context}, como ${name}. Um site próprio pode ${benefit}. Posso te contar uma ideia para vocês? Se quiser conhecer meu estilo de trabalho: ${page}`;
+ if(variant==="diagnostico")return `Olá! Tudo bem? Sou Saulo Pavanello, desenvolvedor de sites e sistemas. Estou entrando em contato com ${name}${context} e queria fazer uma pergunta: como vocês organizam hoje as informações sobre os serviços e o primeiro contato com clientes? Uma página própria pode ${benefit}. Posso preparar uma prévia gratuita de um site para vocês, sem compromisso?`;
+ if(variant==="oportunidade")return `Olá, tudo bem? Meu nome é Saulo Pavanello. Estou entrando em contato porque trabalho com páginas que ajudam negócios como ${name} a ${benefit}. Posso criar uma prévia gratuita de um site para vocês avaliarem, sem compromisso?`;
+ return `Olá! Sou Saulo Pavanello, trabalho com desenvolvimento de sites e sistemas. Estou apresentando meu trabalho para negócios${context}, como ${name}. Um site próprio pode ${benefit}. Posso preparar uma prévia gratuita de um site para vocês, sem compromisso?`;
+}
+
+// O link de portfólio não equivale a uma oferta personalizada.
+export function hasPreviewOffer(value){
+ const content=String(value||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/https?:\/\/\S+/g,"");
+ return content.split(/[.!?\n]+/).some(sentence=>/\b(?:posso|podemos|gostaria de|quero|ofereco|oferecemos|que tal|quer que eu)\b/.test(sentence)&&/\b(?:preparar|criar|desenvolver|mostrar|enviar|apresentar|fazer|ofereco|oferecemos)\b/.test(sentence)&&/\bprevia\b/.test(sentence)&&/\b(?:gratuita|gratis|sem custo)\b/.test(sentence)&&/\b(?:voce|voces|sua|seu|te|empresa|negocio)\b/.test(sentence)&&!/\b(?:nao posso|nao podemos|nao ofereco|nao quero)\b/.test(sentence));
+}
+export function ensurePreviewOffer(value){
+ const message=stripPortfolioLink(value);
+ if(hasPreviewOffer(message))return message;
+ return [message,"Posso preparar uma prévia gratuita de um site para sua empresa, sem compromisso?"].filter(Boolean).join("\n\n");
+}
+
+export function stripPortfolioLink(value){
+ return String(value||"").replace(/(?:Alguns exemplos do meu trabalho|Aqui estão algumas prévias do que desenvolvo|Se quiser conhecer meu estilo de trabalho)\s*:\s*(?:https?:\/\/)?(?:www\.)?saulopavanello\.com\.br(?:\/[^\s]*)?/gi,"").replace(/(?:https?:\/\/)?(?:www\.)?saulopavanello\.com\.br(?:\/[^\s]*)?/gi,"").replace(/(?:^|\n)[ \t]*[^\n]*\b(?:portf[oó]lio|exemplos do meu trabalho|exemplos de trabalhos)\s*:[ \t]*(?=\n|$)/gi,"").trim();
 }

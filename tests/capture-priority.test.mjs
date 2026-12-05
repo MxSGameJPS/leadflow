@@ -34,10 +34,11 @@ test("primeiro contato Black Friday oferece prévia sem antecipar preço",()=>{
  assert.equal(captureApproachForLead(lead,{blackFriday:true}),"black_friday");
  assert.notEqual(captureApproachForLead(lead),"black_friday");
 });
-test("mensagem por segmento inclui benefício e portfólio sem prometer diagnóstico",()=>{
+test("mensagem por segmento inclui benefício e oferta de prévia sem link nem diagnóstico inventado",()=>{
  assert.match(captureSegmentBenefit(lead),/cardápio/);
  const msg=buildCaptureMessage(lead,"oportunidade");
  assert.match(msg,/cardápio/);
- assert.match(msg,/saulopavanello.com.br\/previas/);
+ assert.match(msg,/prévia gratuita/i);
+ assert.doesNotMatch(msg,/https?:\/\/|saulopavanello\.com\.br/i);
  assert.doesNotMatch(msg,/já identificamos|site está com problema/i);
 });

@@ -1,6 +1,8 @@
+import {hasRecordedReply,hasRecordedRefusal} from "../whatsapp/webhookEvents.js";
+import {requireDispatchConnection,markDispatchAttempt,suspendAfterUncertain} from "../whatsapp/dispatchSafety.js";
 import {openwaConnectionId} from "../../services/whatsapp/accountIdentity.js";
 import {prisma} from "../../lib/prisma.js";
-import {getLiveHistory,evaluateSecondAttempt,dayKey} from "./secondAttempt.js";
+import {evaluateLocalSecondAttempt,dayKey} from "./secondAttempt.js";
 import {getRecoveryRest} from "./workSchedule.js";
 import {recoveryRunning} from "./dispatchControl.js";
 export async function dispatchSecondAttempt({sessionId,lastSentAt,lastReplyAt}){
@@ -31,17 +33,22 @@ export async function dispatchSecondAttempt({sessionId,lastSentAt,lastReplyAt}){
    await prisma.recoverySecondAttempt.updateMany({where:{id:item.id,status:"approved"},data:{status:"closed",reason:"Contato sem elegibilidade comercial."}});continue;
   }
   let assessment;
-  try{assessment=evaluateSecondAttempt({history:await getLiveHistory(sessionId,item.chatId),firstSentAt:decision.sentAt})}
+  try{assessment=await evaluateLocalSecondAttempt({sessionId,chatId:item.chatId,firstSentAt:decision.sentAt,firstMessage:decision.messageText})}
   catch(error){console.error("[recuperação 2ª] Histórico indisponível, nenhum envio:",error.message);continue}
+  if(assessment.coverageRequired){await prisma.recoverySecondAttempt.updateMany({where:{id:item.id,status:"approved"},data:{reason:assessment.reason}});continue;}
   if(assessment.status!=="review"){
    await prisma.recoverySecondAttempt.updateMany({where:{id:item.id,status:"approved"},data:{status:assessment.status,reason:assessment.reason}});continue;
   }
   if(!item.messageText.trim())continue;
   if(!recoveryRunning()||new Date().getDay()===0)return false;
+  if(!await requireDispatchConnection()||!recoveryRunning()||!getRecoveryRest().working)return false;
+  if(await hasRecordedRefusal(prisma,sessionId,item.chatId)||await hasRecordedReply(prisma,sessionId,item.chatId,decision.sentAt)){await prisma.recoverySecondAttempt.updateMany({where:{id:item.id,status:"approved"},data:{status:"closed",reason:"Resposta registrada via webhook."}});continue;}
+  if((await evaluateLocalSecondAttempt({sessionId,chatId:item.chatId,firstSentAt:decision.sentAt,firstMessage:decision.messageText})).status!=="review")continue;
   const claimed=await prisma.recoverySecondAttempt.updateMany({where:{id:item.id,status:"approved",approvedAt:item.approvedAt},data:{status:"sending",dayKey:dayKey(),lastOutgoingAt:assessment.lastOutgoingAt,checkedAt:new Date()}});
   if(claimed.count!==1)continue;
   const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();
   if(!base||!key){await prisma.recoverySecondAttempt.update({where:{id:item.id},data:{status:"approved",dayKey:null,lastError:"OpenWA não configurado."}});return false}
+  markDispatchAttempt();
   try{
    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
    let response;
@@ -50,6 +57,7 @@ export async function dispatchSecondAttempt({sessionId,lastSentAt,lastReplyAt}){
    await prisma.recoverySecondAttempt.update({where:{id:item.id},data:{status:"sent",sentAt:new Date(),lastError:""}});
    console.log("[recuperação 2ª] Envio confirmado:",item.chatId);
   }catch(error){
+   suspendAfterUncertain(error.message);
    await prisma.recoverySecondAttempt.update({where:{id:item.id},data:{status:"uncertain",lastError:String(error.message).slice(0,250)}});
    console.error("[recuperação 2ª] Resultado incerto; bloqueado para repetição:",error.message);
   }
