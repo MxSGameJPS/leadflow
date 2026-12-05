@@ -14,7 +14,7 @@ try{
  const ignored=await db.commercialWhatsAppEvent.groupBy({by:["event","detail"],where:{accountId,connectionId,event:{startsWith:"diagnostic."}},_count:{_all:true}});
  let subscriptions;
  try{
-  const base=process.env.OPENWA_URL?.trim().replace(/\\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();
+  const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();
   const r=await fetch(base+"/api/sessions/"+encodeURIComponent(connectionId)+"/webhooks",{headers:{"X-API-Key":key,Accept:"application/json"},signal:AbortSignal.timeout(8000),redirect:"error"});
   const data=r.ok?await r.json():null;
   const rows=Array.isArray(data)?data:Array.isArray(data?.data)?data.data:null;
