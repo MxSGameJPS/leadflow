@@ -20,8 +20,19 @@ try{
   const rows=Array.isArray(data)?data:Array.isArray(data?.data)?data.data:null;
   subscriptions={httpStatus:r.status,webhooks:rows?.map(w=>({active:w.active,events:w.events,hasFilters:Boolean(w.filters?.conditions?.length),pointsToLeadFlow:typeof w.url==="string"&&w.url.endsWith("/api/whatsapp/webhook")}))||[]};
  }catch{subscriptions={error:"Não foi possível consultar as inscrições."}}
+ let mappingConflicts;
+ if(process.argv.includes("--conflicts")){
+  try{
+   const {listLeads}=await import("../src/repositories/leadRepository.js");
+   const {findMappingConflicts}=await import("../src/services/whatsapp/webhookIdentity.js");
+   const where={sessionId:accountId},select={chatId:true,leadId:true};
+   const [approvals,links,recovery,leads]=await Promise.all([db.captureApproval.findMany({where,select}),db.whatsAppLeadLink.findMany({where,select}),db.recoveryDecision.findMany({where,select:{chatId:true}}),listLeads()]);
+   const groups=findMappingConflicts({approvals,links,recovery,leads}),names=new Map(leads.map(lead=>[lead.id,lead.name]));
+   mappingConflicts={total:groups.length,ambiguous:groups.filter(g=>g.distinctLeads>1).length,equivalentRecovery:groups.filter(g=>g.recoveryRows>1&&g.distinctLeads<=1).length,localReview:groups.map(g=>({...g,leads:[...new Set([...g.captureLeadIds,...g.linkedLeadIds,...g.crmLeadIds])].map(id=>({id,name:names.get(id)||"(cadastro não localizado)"}))}))};
+  }catch(error){mappingConflicts={error:"Não foi possível consultar todos os vínculos e o CRM; nenhuma alteração realizada."};}
+ }
  const latestTest=await db.commercialWhatsAppEvent.findFirst({where:{accountId,connectionId,event:"test"},orderBy:{receivedAt:"desc"},select:{receivedAt:true}});
  const latestMessage=await db.commercialWhatsAppEvent.findFirst({where:{accountId,connectionId,event:{in:["message.received","message.sent"]}},orderBy:{receivedAt:"desc"},select:{receivedAt:true,event:true}});
- console.log(JSON.stringify({receiver,lastSignedTest:latestTest?.receivedAt||null,lastMessage:latestMessage,totals:groups.map(g=>({event:g.event,count:g._count._all})),subscriptions,ignoredMessages:ignored.map(g=>({event:g.event.replace("diagnostic.",""),reason:g.detail,count:g._count._all}))},null,2));
+ console.log(JSON.stringify({receiver,lastSignedTest:latestTest?.receivedAt||null,lastMessage:latestMessage,totals:groups.map(g=>({event:g.event,count:g._count._all})),subscriptions,...(mappingConflicts?{mappingConflicts}:{}),ignoredMessages:ignored.map(g=>({event:g.event.replace("diagnostic.",""),reason:g.detail,count:g._count._all}))},null,2));
  if(!receiver.configured||receiver.httpStatus!==200||!latestTest)process.exitCode=1;
 }finally{await db.$disconnect()}

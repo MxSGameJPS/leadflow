@@ -92,12 +92,25 @@ test("migração SQLite preserva aprovações, IDs, datas, cota e impede repeti�
   assert.equal((await db.commercialWhatsAppEvent.findFirst({where:{messageId:"crm-only-msg"}})).leadId,"crm-only-lead");
   assert.equal(await db.captureApproval.count({where:{leadId:"crm-only-lead"}}),0);
   const ambiguous={...newContact,idempotencyKey:"crm-ambiguous",data:{...newContact.data,id:"crm-ambiguous-msg"}};
-  assert.equal((await acceptWebhook(db,target,ambiguous,{lookupCRM:async()=>["crm-one","crm-two"]})).reason,"conflicting_lead_mapping");
+  assert.equal((await acceptWebhook(db,target,ambiguous,{lookupCRM:async()=>["crm-one","crm-two"]})).reason,"conflicting_crm_contacts");
   const lidOnly={...newContact,idempotencyKey:"crm-lid",data:{...newContact.data,id:"crm-lid-msg",chatId:"98765432109876@lid"}};
   assert.equal((await acceptWebhook(db,target,lidOnly,{resolvePhone:async()=>({phone:newContact.data.chatId,reason:"lid_resolved"}),lookupCRM:async()=>["crm-only-lead"]})).stored,true);
   const retryable={...newContact,idempotencyKey:"crm-unavailable",data:{...newContact.data,id:"crm-unavailable-msg"}};
   await assert.rejects(acceptWebhook(db,target,retryable,{lookupCRM:async()=>{throw Error("CRM offline")}}),/CRM offline/);
   assert.equal((await acceptWebhook(db,target,retryable,{lookupCRM:async()=>["crm-only-lead"]})).stored,true);
+  // Same verified telephone under two recovery aliases is not a lead conflict.
+  const aliasPhone="5511999990088@c.us",aliasOther="5511999990088@s.whatsapp.net";
+  await db.whatsAppLeadLink.create({data:{sessionId:target,chatId:aliasPhone,leadId:"alias-lead"}});
+  await db.recoveryDecision.createMany({data:[{sessionId:target,chatId:aliasPhone,status:"sent",sentAt:day},{sessionId:target,chatId:aliasOther,status:"sent",sentAt:day}]});
+  const aliasMessage={...event,idempotencyKey:"alias-reply",data:{...event.data,id:"alias-reply-msg",chatId:aliasOther}};
+  assert.equal((await acceptWebhook(db,target,aliasMessage)).stored,true);
+  assert.equal((await db.commercialWhatsAppEvent.findFirst({where:{messageId:"alias-reply-msg"}})).leadId,"alias-lead");
+  assert.equal(await db.outreachObservation.count({where:{sessionId:target,channel:"recovery",chatId:{in:[aliasPhone,aliasOther]},status:"replied"}}),2);
+  const aliasSend={...aliasMessage,idempotencyKey:"alias-sent",event:"message.sent",data:{...aliasMessage.data,id:"alias-sent-msg",fromMe:true,body:"Mensagem teste"}};
+  assert.equal((await acceptWebhook(db,target,aliasSend)).stored,true);
+  assert.equal((await acceptWebhook(db,target,{...aliasSend,idempotencyKey:"alias-ack",event:"message.ack",data:{messageId:"alias-sent-msg",chatId:aliasPhone,status:"delivered"}})).stored,true);
+  await db.whatsAppLeadLink.create({data:{sessionId:target,chatId:aliasOther,leadId:"other-alias-lead"}});
+  assert.equal((await acceptWebhook(db,target,{...aliasMessage,idempotencyKey:"alias-conflict",data:{...aliasMessage.data,id:"alias-conflict-msg"}})).reason,"conflicting_whatsapp_links");
   const group={...newContact,idempotencyKey:"crm-group",data:{...newContact.data,id:"crm-group-msg",isGroup:true}};
   assert.equal((await acceptWebhook(db,target,group,{lookupCRM:async()=>assert.fail("grupo não consulta CRM")})).reason,"non_commercial_chat_kind");
   assert.equal((await acceptWebhook(db,target,{...event,idempotencyKey:"restriction",event:"session.restriction",data:{active:true}})).stored,true);

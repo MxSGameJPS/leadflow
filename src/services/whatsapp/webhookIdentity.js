@@ -30,3 +30,26 @@ export function findCRMPhoneMatches(leads,chatId){
   return normalized!==null&&normalized+"@c.us"===phone;
  }).map(lead=>lead.id))];
 }
+
+// Local read-only inventory. No inference between distinct telephone numbers or LIDs.
+export function findMappingConflicts({approvals=[],links=[],recovery=[],leads=[]}={}){
+ const groups=new Map();
+ function group(chatId){
+  const chat=canonicalChat(chatId);
+  if(!chat)return null;
+  if(!groups.has(chat))groups.set(chat,{chat,capture:new Set(),links:new Set(),crm:new Set(),recovery:0});
+  return groups.get(chat);
+ }
+ for(const row of approvals){const g=group(row.chatId);if(g&&row.leadId)g.capture.add(row.leadId);}
+ for(const row of links){const g=group(row.chatId);if(g&&row.leadId)g.links.add(row.leadId);}
+ for(const row of recovery){const g=group(row.chatId);if(g)g.recovery++;}
+ for(const lead of leads){
+  const phone=normalizeCapturePhone(typeof lead.whatsapp==="string"&&lead.whatsapp.trim()?lead.whatsapp:lead.phone);
+  if(phone&&lead.id)group(phone+"@c.us").crm.add(lead.id);
+ }
+ return [...groups.values()].filter(g=>new Set([...g.capture,...g.links,...g.crm]).size>1||g.recovery>1).map(g=>({
+  kind:g.chat.endsWith("@lid")?"lid":"phone",
+  captureLeadIds:[...g.capture],linkedLeadIds:[...g.links],crmLeadIds:[...g.crm],recoveryRows:g.recovery,
+  distinctLeads:new Set([...g.capture,...g.links,...g.crm]).size
+ }));
+}

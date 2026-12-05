@@ -32,3 +32,13 @@ test("busca CRM por telefone exato, prioriza WhatsApp corrigido e não adivinha 
  assert.deepEqual(findCRMPhoneMatches(leads,"5551999990001@lid"),[]);
  assert.deepEqual(findCRMPhoneMatches(leads,"5551999990003@c.us"),[]);
 });
+
+import {findMappingConflicts} from "../src/services/whatsapp/webhookIdentity.js";
+test("inventário diferencia duplicidade de lead e aliases de recuperação sem expor telefone",()=>{
+ const chat="5551999990001@c.us",alias="5551999990001@s.whatsapp.net";
+ const groups=findMappingConflicts({approvals:[{chatId:chat,leadId:"a"}],recovery:[{chatId:chat},{chatId:alias}],leads:[{id:"a",whatsapp:"51999990001"}]});
+ assert.equal(groups.length,1);assert.equal(groups[0].distinctLeads,1);assert.equal(groups[0].recoveryRows,2);
+ assert.doesNotMatch(JSON.stringify(groups),/5551999990001/);
+ const conflicts=findMappingConflicts({approvals:[{chatId:chat,leadId:"a"}],links:[{chatId:alias,leadId:"b"}]});
+ assert.equal(conflicts[0].distinctLeads,2);
+});

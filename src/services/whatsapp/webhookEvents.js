@@ -14,13 +14,20 @@ async function matchChat(db,account,chat,verifiedPhone="",crmIds=[]){
  ]);
  const linkedIds=[...new Set([...approvals,...links].map(r=>r.leadId).filter(Boolean))];
  const ids=[...new Set([...linkedIds,...crmIds])];
- if(ids.length>1||approvals.length>1||recovery.length>1)return {conflict:true};
+ if(ids.length>1){
+  const captureIds=new Set(approvals.map(row=>row.leadId)),linkIds=new Set(links.map(row=>row.leadId));
+  const reason=captureIds.size>1?"conflicting_capture_approvals":linkIds.size>1?"conflicting_whatsapp_links":new Set(crmIds).size>1?"conflicting_crm_contacts":"conflicting_cross_source_mapping";
+  return {conflict:true,reason};
+ }
+ // Multiple recovery rows can represent the very same verified chat
+ // under different JID suffixes. They do not identify different leads.
+ // Preserve every row and apply inbound safety to each one.
  if(!ids.length&&!recovery.length)return null;
  const leadId=ids[0]||null;
  const first=approvals[0]||(leadId?await db.captureApproval.findUnique({where:{leadId}}):null);
  // A previously verified link may identify the same lead under an opaque LID.
  const capture=first?.sessionId===account&&(linkedIds.length>0||aliases.includes(first.chatId))?first:null;
- return {leadId,capture,recovery:recovery[0]||null};
+ return {leadId,capture,recovery};
 }
 export async function acceptWebhook(db,account,payload,{resolvePhone=resolveWebhookPhone,lookupCRM=async()=>[]}={}){
  const {event,sessionId:connectionId,data,at,idempotencyKey}=payload;
@@ -83,7 +90,7 @@ export async function acceptWebhook(db,account,payload,{resolvePhone=resolveWebh
   const messageAt=new Date(Number(data.timestamp)*1000);
   if(!Number.isFinite(messageAt.getTime())||messageAt.getTime()<=0||messageAt.getTime()>Date.now()+300000)return ignored("invalid_message_timestamp");
   const match=await matchChat(tx,account,originalChat,identity.phone,crmIds);
-  if(match?.conflict)return ignored("conflicting_lead_mapping");
+  if(match?.conflict)return ignored(match.reason||"conflicting_lead_mapping");
   if(!match)return ignored(originalChat.endsWith("@lid")?(identity.phone?"lid_phone_not_in_crm":identity.reason||"lid_unresolved"):"chat_not_in_crm");
   const direction=event==="message.received"?"in":"out";
   // Message id dedupe across reconnections; no raw personal or group payload storage.
@@ -91,7 +98,7 @@ export async function acceptWebhook(db,account,payload,{resolvePhone=resolveWebh
   const body=bounded(data.body,4000),category=direction==="in"?classifyReply(body):"";
   await tx.commercialWhatsAppEvent.create({data:{...base,occurredAt:messageAt,chatId:chat,leadId:match.leadId,messageId,direction,body,detail:category}});
   if(direction==="in"){
-   for(const [channel,first] of [["capture",match.capture],["recovery",match.recovery]]){
+   for(const [channel,first] of [["capture",match.capture],...match.recovery.map(row=>["recovery",row])]){
     if(!first||!first.sentAt||messageAt.getTime()<first.sentAt.getTime()-10000)continue;
     const where={sessionId_channel_chatId:{sessionId:account,channel,chatId:first.chatId}};
     const previous=await tx.outreachObservation.findUnique({where});
