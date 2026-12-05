@@ -80,7 +80,13 @@ test("migração SQLite preserva aprovações, IDs, datas, cota e impede repeti�
   assert.equal(await hasRecordedRefusal(db,target,"5511999990002@c.us"),true);
   const observation=await db.outreachObservation.findUnique({where:{sessionId_channel_chatId:{sessionId:target,channel:"capture",chatId:"5511999990002@c.us"}}});
   assert.equal(observation.category,"not_interested");assert.equal(observation.status,"replied");
-  assert.equal((await acceptWebhook(db,target,{...event,idempotencyKey:"personal",data:{...event.data,id:"personal",chatId:"5511999999999@c.us"}})).ignored,true);
+  assert.equal((await acceptWebhook(db,target,{...event,idempotencyKey:"personal",data:{...event.data,id:"personal",chatId:"5511999999999@c.us"}})).reason,"chat_not_in_crm");
+  const diagnostic=await db.commercialWhatsAppEvent.findFirst({where:{accountId:target,event:"diagnostic.message.received"}});
+  assert.equal(diagnostic.chatId,"");assert.equal(diagnostic.body,"");assert.equal(diagnostic.messageId,"");
+  const lidEvent={...event,idempotencyKey:"lid-send",event:"message.sent",data:{...event.data,id:"lid-msg",chatId:"12345678901234@lid",fromMe:true,body:"Mensagem comercial"}};
+  assert.equal((await acceptWebhook(db,target,lidEvent,{resolvePhone:async()=>({phone:"5511999990002@c.us",reason:"lid_resolved"})})).stored,true);
+  const lidSaved=await db.commercialWhatsAppEvent.findFirst({where:{messageId:"lid-msg"}});assert.equal(lidSaved.leadId,"lead-b");assert.equal(lidSaved.chatId,"5511999990002@c.us");
+  assert.equal((await acceptWebhook(db,target,{...lidEvent,idempotencyKey:"unresolved-lid"},{resolvePhone:async()=>({phone:"",reason:"lid_unresolved"})})).reason,"lid_unresolved");
   assert.equal((await acceptWebhook(db,target,{...event,idempotencyKey:"restriction",event:"session.restriction",data:{active:true}})).stored,true);
   assert.equal(await restrictionActive(db,target,"new"),true);
   assert.equal(await restrictionActive(db,target,"other"),false);

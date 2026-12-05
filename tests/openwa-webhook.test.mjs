@@ -15,3 +15,11 @@ test("identidades de telefone equivalentes sem presumir equivalência de LID",()
  assert.equal(canonicalChat("5551999990001@lid"),"5551999990001@lid");
  assert.equal(canonicalChat("123@g.us"),"");
 });
+
+import {resolveWebhookPhone} from "../src/services/whatsapp/webhookIdentity.js";
+test("LID só é convertido por resposta explícita do gateway",async()=>{
+ const lid="12345678901234@lid",settings={base:"http://localhost:2785",key:"test",sessionId:"s"};
+ const result=await resolveWebhookPhone(lid,{settings,request:async(url,opts)=>{assert.match(url,/contacts\/12345678901234%40lid\/phone$/);assert.equal(opts.headers["X-API-Key"],"test");return Response.json({contactId:lid,phone:"5551999990001"})}});
+ assert.equal(result.phone,"5551999990001@c.us");
+ const bad=await resolveWebhookPhone(lid,{settings,request:async()=>Response.json({contactId:"other@lid",phone:"5551999990001"})});assert.equal(bad.phone,"");
+});

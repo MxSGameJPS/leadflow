@@ -17,7 +17,7 @@ export async function POST(request){
  let event;
  try{event=parseWebhook(raw,{connectionId:openwaConnectionId(),eventHeader:request.headers.get("x-openwa-event"),keyHeader:request.headers.get("x-openwa-idempotency-key")})}
  catch{return NextResponse.json({error:"Evento não aceito."},{status:400})}
- try{const result=await acceptWebhook(prisma,commercialAccountId(),event);return NextResponse.json({ok:true,stored:!!result.stored,duplicate:!!result.duplicate,ignored:!!result.ignored})}
+ try{const result=await acceptWebhook(prisma,commercialAccountId(),event);return NextResponse.json({ok:true,stored:!!result.stored,duplicate:!!result.duplicate,ignored:!!result.ignored,...(result.reason?{reason:result.reason}:{})})}
  catch(error){console.error("[webhook] Falha de persistência",error.code||error.name);return NextResponse.json({error:"Evento não persistido; tente novamente."},{status:503})}
 }
 export async function GET(){

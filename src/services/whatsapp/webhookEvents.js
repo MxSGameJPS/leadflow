@@ -1,10 +1,11 @@
 import {createHash} from "node:crypto";
 import {canonicalChat,chatAliases} from "./webhookSecurity.js";
 import {classifyReply} from "../intelligence/replyClassifier.js";
+import {resolveWebhookPhone} from "./webhookIdentity.js";
 const bounded=(v,n)=>typeof v==="string"?v.slice(0,n):"";
 const eventId=(account,connection,key)=>createHash("sha256").update(JSON.stringify([account,connection,key])).digest("hex");
-async function matchChat(db,account,chat){
- const aliases=chatAliases(chat);
+async function matchChat(db,account,chat,verifiedPhone=""){
+ const aliases=[...new Set([...chatAliases(chat),...chatAliases(verifiedPhone)])];
  if(!aliases.length)return null;
  const [approvals,links,recovery]=await Promise.all([
   db.captureApproval.findMany({where:{sessionId:account,chatId:{in:aliases}},take:3}),
@@ -12,7 +13,7 @@ async function matchChat(db,account,chat){
   db.recoveryDecision.findMany({where:{sessionId:account,chatId:{in:aliases}},take:3})
  ]);
  const ids=[...new Set([...approvals,...links].map(r=>r.leadId).filter(Boolean))];
- if(ids.length>1||approvals.length>1||recovery.length>1)return null;
+ if(ids.length>1||approvals.length>1||recovery.length>1)return {conflict:true};
  if(!ids.length&&!recovery.length)return null;
  const leadId=ids[0]||null;
  const first=approvals[0]||(leadId?await db.captureApproval.findUnique({where:{leadId}}):null);
@@ -20,9 +21,16 @@ async function matchChat(db,account,chat){
  const capture=first?.sessionId===account?first:null;
  return {leadId,capture,recovery:recovery[0]||null};
 }
-export async function acceptWebhook(db,account,payload){
+export async function acceptWebhook(db,account,payload,{resolvePhone=resolveWebhookPhone}={}){
  const {event,sessionId:connectionId,data,at,idempotencyKey}=payload;
  const id=eventId(account,connectionId,idempotencyKey);
+ const originalChat=canonicalChat(data.chatId);
+ let identity={phone:"",reason:""};
+ // Resolve outside the SQLite transaction; recheck all candidate mappings inside it.
+ if(["message.received","message.sent","message.ack","message.failed"].includes(event)&&originalChat.endsWith("@lid")&&data.isGroup!==true&&data.isStatusBroadcast!==true){
+  const direct=await matchChat(db,account,originalChat);
+  if(!direct)identity=await resolvePhone(originalChat);
+ }
  return db.$transaction(async tx=>{
   if(await tx.commercialWhatsAppEvent.findUnique({where:{id}}))return {duplicate:true};
   const base={id,accountId:account,connectionId,event,occurredAt:at};
@@ -36,21 +44,31 @@ export async function acceptWebhook(db,account,payload){
    await tx.commercialWhatsAppEvent.create({data:{...base,detail}});
    return {stored:true};
   }
-  const messageId=bounded(data.messageId||data.id,300),chat=canonicalChat(data.chatId);
-  if(!messageId)return {ignored:true};
+  // Store only anonymous diagnostic metadata for rejected message events.
+  // No chat IDs, message IDs, phone numbers or content are kept for unmatched contacts.
+  async function ignored(reason){
+   await tx.commercialWhatsAppEvent.create({data:{...base,event:"diagnostic."+event,detail:reason}});
+   return {ignored:true,reason};
+  }
+  const messageId=bounded(data.messageId||data.id,300),chat=identity.phone||originalChat;
+  if(!messageId)return ignored("missing_message_id");
   if(event==="message.ack"||event==="message.failed"){
    const messages=await tx.commercialWhatsAppEvent.findMany({where:{accountId:account,messageId,event:"message.sent"},take:2});
-   if(messages.length!==1||chat&&chat!==messages[0].chatId)return {ignored:true};
+   if(messages.length!==1)return ignored("ack_without_unique_send");
+   if(chat&&chat!==messages[0].chatId)return ignored("ack_chat_mismatch");
    const row=messages[0],detail=event==="message.failed"?"failed":bounded(data.status,30);
-   if(!["pending","sent","delivered","read","failed"].includes(detail))return {ignored:true};
+   if(!["pending","sent","delivered","read","failed"].includes(detail))return ignored("unknown_ack_status");
    await tx.commercialWhatsAppEvent.create({data:{...base,chatId:row.chatId,leadId:row.leadId,messageId,detail}});
    return {stored:true};
   }
-  if(!chat||data.isGroup===true||data.isStatusBroadcast===true||data.fromMe!==(event==="message.sent"))return {ignored:true};
+  if(data.isGroup===true||data.isStatusBroadcast===true)return ignored("non_commercial_chat_kind");
+  if(!chat)return ignored("unsupported_chat_id");
+  if(data.fromMe!==(event==="message.sent"))return ignored("unexpected_direction");
   const messageAt=new Date(Number(data.timestamp)*1000);
-  if(!Number.isFinite(messageAt.getTime())||messageAt.getTime()<=0||messageAt.getTime()>Date.now()+300000)return {ignored:true};
-  const match=await matchChat(tx,account,chat);
-  if(!match)return {ignored:true};
+  if(!Number.isFinite(messageAt.getTime())||messageAt.getTime()<=0||messageAt.getTime()>Date.now()+300000)return ignored("invalid_message_timestamp");
+  const match=await matchChat(tx,account,originalChat,identity.phone);
+  if(match?.conflict)return ignored("conflicting_lead_mapping");
+  if(!match)return ignored(originalChat.endsWith("@lid")?(identity.phone?"lid_phone_not_in_crm":identity.reason||"lid_unresolved"):"chat_not_in_crm");
   const direction=event==="message.received"?"in":"out";
   // Message id dedupe across reconnections; no raw personal or group payload storage.
   if(await tx.commercialWhatsAppEvent.findFirst({where:{accountId:account,chatId:chat,messageId,direction}}))return {duplicate:true};
