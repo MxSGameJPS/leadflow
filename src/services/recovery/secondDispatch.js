@@ -2,7 +2,7 @@ import {hasRecordedReply,hasRecordedRefusal} from "../whatsapp/webhookEvents.js"
 import {requireDispatchConnection,markDispatchAttempt,suspendAfterUncertain} from "../whatsapp/dispatchSafety.js";
 import {openwaConnectionId} from "../../services/whatsapp/accountIdentity.js";
 import {prisma} from "../../lib/prisma.js";
-import {getLiveHistory,evaluateSecondAttempt,dayKey} from "./secondAttempt.js";
+import {evaluateLocalSecondAttempt,dayKey} from "./secondAttempt.js";
 import {getRecoveryRest} from "./workSchedule.js";
 import {recoveryRunning} from "./dispatchControl.js";
 export async function dispatchSecondAttempt({sessionId,lastSentAt,lastReplyAt}){
@@ -33,7 +33,7 @@ export async function dispatchSecondAttempt({sessionId,lastSentAt,lastReplyAt}){
    await prisma.recoverySecondAttempt.updateMany({where:{id:item.id,status:"approved"},data:{status:"closed",reason:"Contato sem elegibilidade comercial."}});continue;
   }
   let assessment;
-  try{assessment=evaluateSecondAttempt({history:await getLiveHistory(sessionId,item.chatId),firstSentAt:decision.sentAt})}
+  try{assessment=await evaluateLocalSecondAttempt({sessionId,chatId:item.chatId,firstSentAt:decision.sentAt,firstMessage:decision.messageText})}
   catch(error){console.error("[recuperação 2ª] Histórico indisponível, nenhum envio:",error.message);continue}
   if(assessment.status!=="review"){
    await prisma.recoverySecondAttempt.updateMany({where:{id:item.id,status:"approved"},data:{status:assessment.status,reason:assessment.reason}});continue;
@@ -42,6 +42,7 @@ export async function dispatchSecondAttempt({sessionId,lastSentAt,lastReplyAt}){
   if(!recoveryRunning()||new Date().getDay()===0)return false;
   if(!await requireDispatchConnection()||!recoveryRunning()||!getRecoveryRest().working)return false;
   if(await hasRecordedRefusal(prisma,sessionId,item.chatId)||await hasRecordedReply(prisma,sessionId,item.chatId,decision.sentAt)){await prisma.recoverySecondAttempt.updateMany({where:{id:item.id,status:"approved"},data:{status:"closed",reason:"Resposta registrada via webhook."}});continue;}
+  if((await evaluateLocalSecondAttempt({sessionId,chatId:item.chatId,firstSentAt:decision.sentAt,firstMessage:decision.messageText})).status!=="review")continue;
   const claimed=await prisma.recoverySecondAttempt.updateMany({where:{id:item.id,status:"approved",approvedAt:item.approvedAt},data:{status:"sending",dayKey:dayKey(),lastOutgoingAt:assessment.lastOutgoingAt,checkedAt:new Date()}});
   if(claimed.count!==1)continue;
   const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();

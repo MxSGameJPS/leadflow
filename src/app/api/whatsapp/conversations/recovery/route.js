@@ -3,6 +3,7 @@ import {prisma} from "../../../../../lib/prisma.js";
 import {commercialAccountId,openwaConnectionId} from "../../../../../services/whatsapp/accountIdentity.js";
 import {listLeads} from "../../../../../repositories/leadRepository.js";
 import {registerManual,syncConversations,leadChat} from "../../../../../services/whatsapp/conversationRecovery.js";
+import {VERIFICATION_TTL_MS} from "../../../../../services/whatsapp/localCoverage.js";
 import {findCRMPhoneMatches} from "../../../../../services/whatsapp/webhookIdentity.js";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
@@ -34,10 +35,10 @@ export async function POST(request){
   }
   if(input.action==="verify"){
    const lead=leads.find(l=>l.id===input.leadId),chatId=leadChat(lead);
-   if(input.confirmed!==true||findCRMPhoneMatches(leads,chatId).length!==1)throw Error("Conferência explícita e contato único são necessários.");
+   if(input.confirmed!==true||!process.env.LEADFLOW_RUN_STARTED_AT||findCRMPhoneMatches(leads,chatId).length!==1)throw Error("Conferência explícita e contato único são necessários.");
    const accountId=account,verifiedAt=new Date();
    await prisma.commercialConversationVerification.upsert({where:{accountId_connectionId_chatId:{accountId,connectionId,chatId}},create:{accountId,connectionId,chatId,verifiedAt},update:{verifiedAt}});
-   return NextResponse.json({verifiedAt,expiresAt:new Date(verifiedAt.getTime()+120000)});
+   return NextResponse.json({verifiedAt,expiresAt:new Date(verifiedAt.getTime()+VERIFICATION_TTL_MS)});
   }
   if(input.action!=="sync")throw Error("Ação inválida.");
   const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();

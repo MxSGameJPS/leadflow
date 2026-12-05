@@ -3,7 +3,7 @@ import {ensurePreviewOffer} from "./approaches.js";
 import {requireDispatchConnection,markDispatchAttempt,suspendAfterUncertain} from "../whatsapp/dispatchSafety.js";
 import {openwaConnectionId} from "../../services/whatsapp/accountIdentity.js";
 import {prisma} from "../../lib/prisma.js";
-import {addBusinessDays,getLiveHistory,evaluateSecondAttempt,dayKey} from "../recovery/secondAttempt.js";
+import {addBusinessDays,evaluateLocalSecondAttempt,dayKey} from "../recovery/secondAttempt.js";
 import {captureRunning} from "./dispatchControl.js";
 import {captureCanDispatch,getCaptureDailyUsage} from "./dailyQuota.js";
 import {getRecoveryRest} from "../recovery/workSchedule.js";
@@ -20,11 +20,11 @@ export async function inspectCaptureFollowup({sessionId,leadId}){
  }
  const [outcome,history,recoveryConflict]=await Promise.all([
   prisma.commercialOutcome.findUnique({where:{sessionId_channel_chatId:{sessionId,channel:"capture",chatId:first.chatId}}}),
-  getLiveHistory(sessionId,first.chatId),
+  evaluateLocalSecondAttempt({sessionId,chatId:first.chatId,leadId,firstSentAt:first.sentAt,firstMessage:first.messageText}),
   prisma.recoveryDecision.findFirst({where:{sessionId,chatId:first.chatId}})
  ]);
  const assessment=recoveryConflict?{status:"closed",reason:"Contato também registrado na Recuperação."}:outcome&&["interested","meeting_scheduled","meeting_held","proposal_sent","won","lost"].includes(outcome.stage)?
-  {status:"closed",reason:"Contato em atendimento comercial ou encerrado."}:evaluateSecondAttempt({history,firstSentAt:first.sentAt});
+  {status:"closed",reason:"Contato em atendimento comercial ou encerrado."}:history;
  const status=assessment.status==="review"&&existing?.status==="approved"?"approved":assessment.status;
  const payload={sessionId,leadId,chatId:first.chatId,firstSentAt:first.sentAt,lastOutgoingAt:assessment.lastOutgoingAt||first.sentAt,eligibleAt:assessment.eligibleAt||addBusinessDays(first.sentAt),checkedAt:new Date(),status,reason:assessment.reason||"",messageText:existing?.messageText||"",approvedAt:status==="approved"?existing?.approvedAt:null};
  return prisma.captureFollowup.upsert({where:{leadId},create:payload,update:payload});
@@ -81,7 +81,7 @@ export async function dispatchCaptureFollowup(sessionId){
   const first=await prisma.captureApproval.findFirst({where:{sessionId,leadId:item.leadId,status:"sent"}});
   if(!first||first.chatId!==item.chatId){await prisma.captureFollowup.updateMany({where:{id:item.id,status:"approved"},data:{status:"closed",reason:"Primeiro contato não confere com o registro."}});continue;}
   let assessment;
-  try{assessment=evaluateSecondAttempt({history:await getLiveHistory(sessionId,item.chatId),firstSentAt:first.sentAt})}
+  try{assessment=await evaluateLocalSecondAttempt({sessionId,chatId:item.chatId,leadId:item.leadId,firstSentAt:first.sentAt,firstMessage:first.messageText})}
   catch(error){console.error("[captação acompanhamento] Falha no histórico:",error.message);continue;}
   const [outcome,recoveryConflict]=await Promise.all([
    prisma.commercialOutcome.findUnique({where:{sessionId_channel_chatId:{sessionId,channel:"capture",chatId:item.chatId}}}),
@@ -95,6 +95,7 @@ export async function dispatchCaptureFollowup(sessionId){
   if(!captureRunning()||!getRecoveryRest({lastSentAt:latest}).working||new Date().getDay()===0)return false;
   if(!await requireDispatchConnection()||!captureRunning()||!getRecoveryRest().working)return false;
   if(await hasRecordedRefusal(prisma,sessionId,item.chatId,item.leadId)||await hasRecordedReply(prisma,sessionId,item.chatId,first.sentAt,item.leadId)){await prisma.captureFollowup.updateMany({where:{id:item.id,status:"approved"},data:{status:"closed",reason:"Resposta registrada via webhook."}});continue;}
+  if((await evaluateLocalSecondAttempt({sessionId,chatId:item.chatId,leadId:item.leadId,firstSentAt:first.sentAt,firstMessage:first.messageText})).status!=="review")continue;
   const claimed=await prisma.captureFollowup.updateMany({where:{id:item.id,status:"approved",approvedAt:item.approvedAt},data:{status:"sending",dayKey:dayKey(),checkedAt:new Date()}});
   if(!claimed.count)continue;
   const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();

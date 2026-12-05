@@ -70,7 +70,7 @@ export async function syncConversations({db,account,connectionId,leads,leadId=""
    if(!result.complete)report.error="Limite de 2.000 mensagens por execução; escolha um intervalo menor. Cursor preservado.";
    // A complete archive walk means only that stored rows were scanned.
    // It is never a certificate of uninterrupted WhatsApp coverage.
-   const update={resultJson:JSON.stringify(report),...(result.complete?{lastCompletedAt:new Date(),cursorAt:new Date(Math.max(until,previous?.cursorAt?.getTime()||0))}:{})};
+   const update={resultJson:JSON.stringify(report),...(result.complete?{lastCompletedAt:new Date(),cursorAt:new Date(previous?.cursorAt&&since>previous.cursorAt.getTime()?previous.cursorAt.getTime():until)}:{})};
    await db.commercialConversationSync.update({where,data:update});
    return report;
   }catch(error){

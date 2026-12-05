@@ -10,6 +10,7 @@ const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const nextBin=path.join(root,"node_modules","next","dist","bin","next");
 process.chdir(root);
 nextEnv.loadEnvConfig(root,true);
+process.env.LEADFLOW_RUN_STARTED_AT=String(Date.now());
 const port=Number(process.env.LEADFLOW_DEV_PORT||3000);
 if(!Number.isInteger(port)||port<1||port>65535)throw Error("LEADFLOW_DEV_PORT deve ser uma porta TCP válida.");
 if(!fs.existsSync(nextBin))throw Error("Next.js não encontrado. Execute npm install antes de iniciar o LeadFlow.");
