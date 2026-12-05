@@ -41,7 +41,7 @@ export async function pollOutreachReplies({sessionId,limit=8}={}){
   // No recorded reply is not proof of silence. Preserve positive evidence,
   // replace stale no-reply indicators with unverified and never call OpenWA.
   report.checked++;report.unverified++;
-  await prisma.outreachObservation.updateMany({where:{sessionId,channel:target.channel,chatId:target.chatId,status:{not:"replied"}},data:{status:"unverified",checkedAt:new Date(),lastError:"Cobertura do histórico não comprovada; use sincronização manual."}});
+  await prisma.outreachObservation.updateMany({where:{sessionId,channel:target.channel,chatId:target.chatId,status:{notIn:["replied","unverified"]}},data:{status:"unverified",checkedAt:new Date(),lastError:"Cobertura do histórico não comprovada; use sincronização manual."}});
  }
  return report;
 }

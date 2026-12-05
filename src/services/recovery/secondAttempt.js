@@ -56,7 +56,7 @@ export async function inspectSecondAttempt({sessionId,chatId}){
  const result=first.status==="close_approved"||first.status==="ineligible"||outcome||commercial?.phase?
   {status:"closed",reason:"Contato encerrado ou em negociação; não reenviar."}:
   history;
- const status=existing?.status==="approved"&&result.status==="review"?"approved":result.status;
+ const status=existing?.status==="approved"&&(result.status==="review"||result.coverageRequired)?"approved":result.status;
  const payload={firstSentAt:first.sentAt,lastOutgoingAt:result.lastOutgoingAt||first.sentAt,checkedAt:new Date(),eligibleAt:result.eligibleAt||addBusinessDays(first.sentAt),status,reason:result.reason,messageText:existing?.messageText||"",approvedAt:status==="approved"?existing?.approvedAt:null};
  return prisma.recoverySecondAttempt.upsert({where:{sessionId_chatId:{sessionId,chatId}},create:{sessionId,chatId,...payload},update:payload});
 }
@@ -65,7 +65,7 @@ export async function approveSecondAttempt({sessionId,chatId,messageText}){
  if(text.length<10||text.length>900)throw Error("Mensagem deve conter entre 10 e 900 caracteres.");
  // Recheck local evidence and the short-lived human verification before approval.
  const inspected=await inspectSecondAttempt({sessionId,chatId});
- if(!["review","approved"].includes(inspected.status)||inspected.eligibleAt>new Date())throw Error("Histórico indica que a segunda tentativa não está elegível.");
+ if(!["review","approved"].includes(inspected.status)||inspected.eligibleAt>new Date()||(await evaluateLocalSecondAttempt({sessionId,chatId,firstSentAt:inspected.firstSentAt,firstMessage:(await prisma.recoveryDecision.findUnique({where:{sessionId_chatId:{sessionId,chatId}}}))?.messageText})).status!=="review")throw Error("Segunda tentativa não elegível; confira a conversa e registre uma verificação recente.");
  const changed=await prisma.recoverySecondAttempt.updateMany({where:{id:inspected.id,status:{in:["review","approved"]},checkedAt:inspected.checkedAt},data:{status:"approved",messageText:text,approvedAt:new Date()}});
  if(!changed.count)throw Error("Estado mudou; revise antes de aprovar.");
  return prisma.recoverySecondAttempt.findUnique({where:{id:inspected.id}});

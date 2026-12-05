@@ -25,7 +25,7 @@ export async function inspectCaptureFollowup({sessionId,leadId}){
  ]);
  const assessment=recoveryConflict?{status:"closed",reason:"Contato também registrado na Recuperação."}:outcome&&["interested","meeting_scheduled","meeting_held","proposal_sent","won","lost"].includes(outcome.stage)?
   {status:"closed",reason:"Contato em atendimento comercial ou encerrado."}:history;
- const status=assessment.status==="review"&&existing?.status==="approved"?"approved":assessment.status;
+ const status=(assessment.status==="review"||assessment.coverageRequired)&&existing?.status==="approved"?"approved":assessment.status;
  const payload={sessionId,leadId,chatId:first.chatId,firstSentAt:first.sentAt,lastOutgoingAt:assessment.lastOutgoingAt||first.sentAt,eligibleAt:assessment.eligibleAt||addBusinessDays(first.sentAt),checkedAt:new Date(),status,reason:assessment.reason||"",messageText:existing?.messageText||"",approvedAt:status==="approved"?existing?.approvedAt:null};
  return prisma.captureFollowup.upsert({where:{leadId},create:payload,update:payload});
 }
@@ -33,7 +33,7 @@ export async function approveCaptureFollowup({sessionId,leadId,messageText}){
  const content=ensurePreviewOffer(messageText);
  if(content.length<20||content.length>1000)throw Error("Mensagem deve conter entre 20 e 1.000 caracteres.");
  const row=await inspectCaptureFollowup({sessionId,leadId});
- if(!["review","approved"].includes(row.status)||row.eligibleAt>new Date())throw Error("Contato não está elegível; verifique o histórico novamente.");
+ if(!["review","approved"].includes(row.status)||row.eligibleAt>new Date()||(await evaluateLocalSecondAttempt({sessionId,chatId:row.chatId,leadId,firstSentAt:row.firstSentAt,firstMessage:(await prisma.captureApproval.findUnique({where:{leadId}}))?.messageText})).status!=="review")throw Error("Contato não está elegível; confira a conversa e registre uma verificação recente.");
  const changed=await prisma.captureFollowup.updateMany({where:{id:row.id,status:{in:["review","approved"]},checkedAt:row.checkedAt},data:{status:"approved",approvedAt:new Date(),messageText:content}});
  if(!changed.count)throw Error("O estado mudou. Atualize e revise.");
  return prisma.captureFollowup.findUnique({where:{id:row.id}});
@@ -89,6 +89,7 @@ export async function dispatchCaptureFollowup(sessionId){
   ]);
   if(recoveryConflict)assessment={status:"closed",reason:"Contato também registrado na Recuperação. Revisão necessária."};
   if(outcome&&["interested","meeting_scheduled","meeting_held","proposal_sent","won","lost"].includes(outcome.stage))assessment={status:"closed",reason:"Existe negociação ou encerramento cadastrado."};
+  if(assessment.coverageRequired){await prisma.captureFollowup.updateMany({where:{id:item.id,status:"approved"},data:{reason:assessment.reason}});continue;}
   if(assessment.status!=="review"){
    await prisma.captureFollowup.updateMany({where:{id:item.id,status:"approved"},data:{status:assessment.status,reason:assessment.reason}});continue;
   }

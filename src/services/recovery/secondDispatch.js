@@ -35,6 +35,7 @@ export async function dispatchSecondAttempt({sessionId,lastSentAt,lastReplyAt}){
   let assessment;
   try{assessment=await evaluateLocalSecondAttempt({sessionId,chatId:item.chatId,firstSentAt:decision.sentAt,firstMessage:decision.messageText})}
   catch(error){console.error("[recuperação 2ª] Histórico indisponível, nenhum envio:",error.message);continue}
+  if(assessment.coverageRequired){await prisma.recoverySecondAttempt.updateMany({where:{id:item.id,status:"approved"},data:{reason:assessment.reason}});continue;}
   if(assessment.status!=="review"){
    await prisma.recoverySecondAttempt.updateMany({where:{id:item.id,status:"approved"},data:{status:assessment.status,reason:assessment.reason}});continue;
   }

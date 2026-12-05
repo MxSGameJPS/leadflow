@@ -1,3 +1,4 @@
+import {registerManual,syncConversations} from "../src/services/whatsapp/conversationRecovery.js";
 import {acceptWebhook,getRecordedReply,hasRecordedReply,hasRecordedRefusal,restrictionActive} from "../src/services/whatsapp/webhookEvents.js";
 import {isExplicitInvalidRecipient,isRecipientResolutionFailure,classifyCaptureRejection,createDispatchSafety} from "../src/services/whatsapp/dispatchSafety.js";
 import {requeueCaptureFailures} from "../src/services/capture/requeueFailures.js";
@@ -111,6 +112,30 @@ test("migração SQLite preserva aprovações, IDs, datas, cota e impede repeti�
   assert.equal((await acceptWebhook(db,target,{...aliasSend,idempotencyKey:"alias-ack",event:"message.ack",data:{messageId:"alias-sent-msg",chatId:aliasPhone,status:"delivered"}})).stored,true);
   await db.whatsAppLeadLink.create({data:{sessionId:target,chatId:aliasOther,leadId:"other-alias-lead"}});
   assert.equal((await acceptWebhook(db,target,{...aliasMessage,idempotencyKey:"alias-conflict",data:{...aliasMessage.data,id:"alias-conflict-msg"}})).reason,"conflicting_whatsapp_links");
+  // Import and manual registration use the real commercial event table,
+  // and never create a dispatch authorization or affect the daily quota.
+  const testLead={id:"test-recovery-lead",whatsapp:"51999998877"},testChat="5551999998877@c.us";
+  const testTime=new Date(Math.floor(Date.now()/1000)*1000-60000);
+  const beforeUsage=await getCaptureDailyUsage(db,target,day);
+  const input={direction:"in",body:"Quero saber mais",occurredAt:testTime.toISOString()};
+  const manualArgs={db,account:target,connectionId:"new",leads:[testLead],leadId:testLead.id,input};
+  assert.equal((await registerManual(manualArgs)).stored,true);
+  assert.equal((await registerManual(manualArgs)).duplicate,true);
+  assert.equal((await db.outreachObservation.findFirst({where:{leadId:testLead.id}})).status,"replied");
+  const archiveRow={id:"archive-db-row",waMessageId:"real-wa-id",sessionId:"new",chatId:testChat,direction:"incoming",timestamp:testTime.getTime()/1000,body:input.body};
+  const syncArgs={db,account:target,connectionId:"new",leads:[testLead],leadId:testLead.id,settings:{base:"http://127.0.0.1:2785",key:"test"},request:async()=>Response.json({total:1,messages:[archiveRow]})};
+  const syncedHistory=await syncConversations(syncArgs);
+  assert.equal(syncedHistory.complete,true);assert.equal(syncedHistory.duplicates,1);
+  assert.equal(await db.commercialWhatsAppEvent.count({where:{accountId:target,leadId:testLead.id,direction:"in"}}),1);
+  assert.equal((await db.commercialWhatsAppEvent.findFirst({where:{messageId:"real-wa-id"}})).source,"manual+archive");
+  assert.equal((await acceptWebhook(db,target,{event:"message.received",sessionId:"new",at:testTime,idempotencyKey:"real-webhook",data:{id:"real-wa-id",chatId:testChat,fromMe:false,timestamp:archiveRow.timestamp,body:input.body}},{lookupCRM:async()=>[testLead.id]})).duplicate,true);
+  assert.equal(await db.captureApproval.count({where:{leadId:testLead.id}}),0);
+  assert.deepEqual(await getCaptureDailyUsage(db,target,day),beforeUsage);
+  const cursor=await db.commercialConversationSync.findFirst({where:{scope:"lead:"+testLead.id}});
+  assert.ok(cursor.cursorAt);
+  const failed=await syncConversations({...syncArgs,request:async()=>new Response(null,{status:500})});
+  assert.equal(failed.complete,false);
+  assert.equal((await db.commercialConversationSync.findFirst({where:{scope:"lead:"+testLead.id}})).cursorAt.getTime(),cursor.cursorAt.getTime());
   const group={...newContact,idempotencyKey:"crm-group",data:{...newContact.data,id:"crm-group-msg",isGroup:true}};
   assert.equal((await acceptWebhook(db,target,group,{lookupCRM:async()=>assert.fail("grupo não consulta CRM")})).reason,"non_commercial_chat_kind");
   assert.equal((await acceptWebhook(db,target,{...event,idempotencyKey:"restriction",event:"session.restriction",data:{active:true}})).stored,true);

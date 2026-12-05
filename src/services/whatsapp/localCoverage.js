@@ -13,7 +13,7 @@ export function assessLocalConversation({rows,firstSentAt,firstMessage,verified}
  const outgoing=relevant.filter(m=>m.direction==="out");
  const originals=outgoing.filter(m=>Math.abs(new Date(m.occurredAt).getTime()-first)<=120000&&String(m.body||"").trim()===String(firstMessage||"").trim()&&String(firstMessage||"").trim());
  if(outgoing.length>(originals.length===1?1:0))return {status:"closed",reason:"Já existe outro envio registrado; revisão humana necessária."};
- if(!verified)return {status:"blocked",reason:"Cobertura não comprovada. Confira a conversa no WhatsApp e registre a conferência antes de aprovar o acompanhamento."};
+ if(!verified)return {status:"blocked",coverageRequired:true,reason:"Cobertura não comprovada. Confira a conversa no WhatsApp e registre a conferência antes de aprovar o acompanhamento."};
  return {status:"verified",lastOutgoingAt:new Date(first)};
 }
 export async function readLocalAssessment(db,{account,chatId,leadId,firstSentAt,firstMessage,now=new Date()}){
