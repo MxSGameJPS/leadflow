@@ -12,6 +12,7 @@ export async function POST(request){
  try{
   const origin=request.headers.get("origin");
   if(origin&&origin!==new URL(request.url).origin)return unavailable();
+  if(!request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))return NextResponse.json({error:"Formato inválido."},{status:415});
   const input=await request.json();
   const promotion=savePromotion(input);
   return NextResponse.json({promotion,promotions:listPromotions()});
