@@ -1,9 +1,11 @@
+import {YEAR_END_VARIANT,YEAR_END_OFFER} from "./yearEndCampaign.js";
 const text=(value,max=130)=>String(value||"").trim().slice(0,max);
 const variants=[
  {id:"diagnostico",label:"Diagnóstico consultivo"},
  {id:"oportunidade",label:"Oportunidade de contato"},
  {id:"autoridade",label:"Autoridade e exemplos"},
- {id:"black_friday",label:"Black Friday R$ 500 + prévia gratuita"}
+ {id:"black_friday",label:"Black Friday R$ 500 + prévia gratuita"},
+ {id:YEAR_END_VARIANT,label:"Final de ano 2026 · R$ 350"}
 ];
 export const CAPTURE_APPROACHES=variants;
 
@@ -21,13 +23,27 @@ export function captureSegmentBenefit(lead){
  return segmentIdeas.find(group=>group.terms.some(term=>segment.includes(term)))?.benefit||"facilitar o acesso aos serviços e o contato pelo WhatsApp";
 }
 
-export function captureApproachForLead(lead,{blackFriday=false}={}){
+export function captureApproachForLead(lead,{blackFriday=false,yearEnd=false}={}){
+ if(yearEnd)return YEAR_END_VARIANT;
  if(blackFriday)return "black_friday";
  const seed=String(lead.id||lead.name||"").split("").reduce((acc,ch)=>(acc*31+ch.charCodeAt(0))>>>0,7);
  return variants[seed%3].id;
 }
 export function buildCaptureMessage(lead,variant=captureApproachForLead(lead)){
  const name=text(lead.name,90)||"seu negócio";
+ if(variant===YEAR_END_VARIANT){
+  const company=text(lead.name,55)||"sua empresa";
+  const city=text(lead.city,60);
+  const benefit=captureSegmentBenefit(lead).replace(/^conheçam os serviços e solicitem/,"apresentar os serviços e facilitar");
+  const seed=String(lead.id||lead.name||"").split("").reduce((acc,ch)=>(acc*31+ch.charCodeAt(0))>>>0,7);
+  const context=city?company+" em "+city:company;
+  const options=[
+   "Olá! Sou Saulo Pavanello, desenvolvedor de sites. Pensei em uma página para "+context+" que pode "+benefit+".",
+   "Oi, tudo bem? Sou Saulo, desenvolvedor. Uma página para "+context+" pode "+benefit+".",
+   "Olá! Sou Saulo, desenvolvedor de sites, e gostaria de apresentar uma ideia para "+context+": uma página para "+benefit+"."
+  ];
+  return options[seed%options.length]+" "+YEAR_END_OFFER+" Posso preparar uma prévia gratuita, sem compromisso?";
+ }
  if(variant==="black_friday"){
   const company=text(lead.name,55)||"sua empresa";
   const benefit=captureSegmentBenefit(lead);

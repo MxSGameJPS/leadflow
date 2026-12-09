@@ -1,3 +1,4 @@
+import {yearEndWindow,YEAR_END_VARIANT} from "../../../../services/capture/yearEndCampaign.js";
 import {hasOtherSessionData} from "../../../../services/whatsapp/sessionContinuity.js";
 import {commercialAccountId} from "../../../../services/whatsapp/accountIdentity.js";
 import {NextResponse} from "next/server";
@@ -49,7 +50,8 @@ export async function POST(request){
    const message=String(messageText||"").trim();
    if(message.length<20||message.length>2000)return invalid("Mensagem deve ter entre 20 e 2.000 caracteres.");
    if(existing&&existing.status!=="draft"&&existing.status!=="rejected")return NextResponse.json({error:"Esta autorização já foi registrada."},{status:409});
-   const variant=CAPTURE_APPROACHES.some(v=>v.id===approachVariant)?approachVariant:captureApproachForLead(lead);
+   if(approachVariant===YEAR_END_VARIANT&&!yearEndWindow())return invalid("Promoção fora da vigência. Gere uma nova abordagem.");
+   const variant=yearEndWindow()?YEAR_END_VARIANT:CAPTURE_APPROACHES.some(v=>v.id===approachVariant)?approachVariant:captureApproachForLead(lead);
    // Preserve source phone; explicit approval authorizes this validated destination for first contact.
    if(phone!==normalizeWhatsapp(lead.whatsapp))await updateLead(leadId,{whatsapp:phone});
    const approval=await prisma.captureApproval.upsert({where:{leadId},create:{leadId,sessionId,chatId,status:"approved",messageText:message,approachVariant:variant,approvedAt:new Date()},update:{status:"approved",messageText:message,approachVariant:variant,approvedAt:new Date(),sessionId,chatId}});

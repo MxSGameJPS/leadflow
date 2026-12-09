@@ -9,6 +9,8 @@ import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {PrismaClient} from "@prisma/client";
 import {getRecoveryRest} from "../src/services/recovery/workSchedule.js";
+import {yearEndWindow,YEAR_END_VARIANT,YEAR_END_VARIANTS,canSendYearEndVariant} from "../src/services/capture/yearEndCampaign.js";
+import {buildCaptureMessage} from "../src/services/capture/approaches.js";
 import {captureRunning,captureCampaignActive} from "../src/services/capture/dispatchControl.js";
 import {CAPTURE_DAILY_LIMIT,captureCanDispatch,getCaptureDailyUsage} from "../src/services/capture/dailyQuota.js";
 import {syncCaptureStageSafely,syncExistingCaptureStages} from "../src/services/capture/crmSync.js";
@@ -90,15 +92,18 @@ async function captureOne(){
  const schedule=getRecoveryRest({lastSentAt:state.latest?.sentAt,lastReplyAt:state.lastReplyAt});
  if(!schedule.working||schedule.resting)return;
  const promotional=captureCampaignActive();
+ const yearEnd=yearEndWindow();
+ const excludedVariants=["black_friday","auto_black_friday",...(yearEnd?[]:YEAR_END_VARIANTS)];
  const [promos,normal]=promotional?await Promise.all([
   prisma.captureApproval.findMany({where:{sessionId,status:"approved",approachVariant:{in:["black_friday","auto_black_friday"]}},orderBy:{approvedAt:"asc"},take:30}),
-  prisma.captureApproval.findMany({where:{sessionId,status:"approved",approachVariant:{notIn:["black_friday","auto_black_friday"]}},orderBy:{approvedAt:"asc"},take:30})
- ]):[[],await prisma.captureApproval.findMany({where:{sessionId,status:"approved",approachVariant:{notIn:["black_friday","auto_black_friday"]}},orderBy:{approvedAt:"asc"},take:30})];
+  prisma.captureApproval.findMany({where:{sessionId,status:"approved",approachVariant:{notIn:excludedVariants}},orderBy:{approvedAt:"asc"},take:30})
+ ]):[[],await prisma.captureApproval.findMany({where:{sessionId,status:"approved",approachVariant:{notIn:excludedVariants}},orderBy:{approvedAt:"asc"},take:30})];
  const rows=[...promos,...normal];
  if(!promotional){const expired=await prisma.captureApproval.count({where:{sessionId,status:"approved",approachVariant:{in:["black_friday","auto_black_friday"]}}});if(expired)console.warn("[captação] "+expired+" aprovação(ões) de campanha inativa; revise as mensagens antes de liberar.");}
  for(const item of rows){
   // Nunca despachar uma oferta Black Friday com o modo desativado ou fora da janela.
   if(["black_friday","auto_black_friday"].includes(item.approachVariant)&&!captureCampaignActive())continue;
+  if(!canSendYearEndVariant(item.approachVariant))continue;
   if(!/^55\d{10,11}@c\.us$/.test(item.chatId)||!item.messageText?.trim()){
    const status=!/^55\d{10,11}@c\.us$/.test(item.chatId)?"number_review":"message_review";
    const errorReason=status==="number_review"?"Destinatário inválido na fila.":"Mensagem de abordagem vazia.";
@@ -130,8 +135,16 @@ async function captureOne(){
   if(!captureRunning()||(["black_friday","auto_black_friday"].includes(item.approachVariant)&&!captureCampaignActive())){await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"approved"}});return;}
   console.log("[captação] Preparando primeiro contato autorizado:",item.leadId);
   let outgoingText=item.messageText;
+  const promotionalDispatch=yearEndWindow();
   try{
-   if(item.approachVariant?.startsWith("auto_")){
+   if(promotionalDispatch){
+    const lead=await getLead(item.leadId);
+    if(!lead)throw Error("Lead não encontrado para a campanha.");
+    outgoingText=buildCaptureMessage(lead,YEAR_END_VARIANT);
+   }else if(!canSendYearEndVariant(item.approachVariant)){
+    await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"approved"}});
+    return;
+   }else if(item.approachVariant?.startsWith("auto_")){
     outgoingText=await prepareAutonomousCaptureMessage(item);
     await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{messageText:outgoingText}});
    }
@@ -140,6 +153,18 @@ async function captureOne(){
    await syncCaptureStageSafely(item.leadId,"message_review");
    console.error("[captação] Falha antes do envio; revisar mensagem:",error.message);
    return;
+  }
+  if(!captureRunning()||promotionalDispatch!==yearEndWindow()||!canSendYearEndVariant(item.approachVariant)){
+   await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"approved"}});
+   return;
+  }
+  if(promotionalDispatch){
+   const saved=await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{messageText:outgoingText,approachVariant:YEAR_END_VARIANT}});
+   if(saved.count!==1)return;
+   if(!captureRunning()||!yearEndWindow()){
+    await prisma.captureApproval.updateMany({where:{id:item.id,status:"sending"},data:{status:"approved",messageText:item.messageText,approachVariant:item.approachVariant}});
+    return;
+   }
   }
   console.log("[captação] Enviando contato autorizado:",item.leadId);
   try{
