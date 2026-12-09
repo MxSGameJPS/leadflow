@@ -34,13 +34,13 @@ export function buildCaptureMessage(lead,variant=captureApproachForLead(lead)){
  if(variant===YEAR_END_VARIANT){
   const company=text(lead.name,55)||"sua empresa";
   const city=text(lead.city,60);
-  const benefit=captureSegmentBenefit(lead);
+  const benefit=captureSegmentBenefit(lead).replace(/^conheçam os serviços e solicitem/,"apresentar os serviços e facilitar");
   const seed=String(lead.id||lead.name||"").split("").reduce((acc,ch)=>(acc*31+ch.charCodeAt(0))>>>0,7);
   const context=city?company+" em "+city:company;
   const options=[
    "Olá! Sou Saulo Pavanello, desenvolvedor de sites. Pensei em uma página para "+context+" que pode "+benefit+".",
    "Oi, tudo bem? Sou Saulo, desenvolvedor. Uma página para "+context+" pode "+benefit+".",
-   "Olá! Trabalho com desenvolvimento de sites e gostaria de apresentar uma ideia para "+context+": uma página para "+benefit+"."
+   "Olá! Sou Saulo, desenvolvedor de sites, e gostaria de apresentar uma ideia para "+context+": uma página para "+benefit+"."
   ];
   return options[seed%options.length]+" "+YEAR_END_OFFER+" Posso preparar uma prévia gratuita, sem compromisso?";
  }
