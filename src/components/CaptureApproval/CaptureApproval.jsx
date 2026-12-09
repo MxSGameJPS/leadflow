@@ -1,12 +1,13 @@
 "use client";
 import {useState} from "react";
 import s from "./CaptureApproval.module.css";
+import {yearEndWindow,YEAR_END_VARIANT} from "../../services/capture/yearEndCampaign.js";
 import {CAPTURE_APPROACHES,captureApproachForLead,buildCaptureMessage} from "../../services/capture/approaches.js";
 import {scoreCaptureLead} from "../../services/capture/prioritization.js";
 export default function CaptureApproval({lead,initialMessage}){
  const qualification=scoreCaptureLead(lead);
- const [approachVariant,setApproachVariant]=useState(()=>captureApproachForLead(lead));
- const [message,setMessage]=useState(()=>buildCaptureMessage(lead));
+ const [approachVariant,setApproachVariant]=useState(()=>captureApproachForLead(lead,{yearEnd:yearEndWindow()}));
+ const [message,setMessage]=useState(()=>buildCaptureMessage(lead,captureApproachForLead(lead,{yearEnd:yearEndWindow()})));
  const [whatsapp,setWhatsapp]=useState(lead.whatsapp||lead.phone||"");
  const [approval,setApproval]=useState(null);
  const [confirmed,setConfirmed]=useState(false);
@@ -17,10 +18,10 @@ export default function CaptureApproval({lead,initialMessage}){
   try{
    const r=await fetch("/api/capture/lead?leadId="+encodeURIComponent(lead.id),{cache:"no-store"}),d=await r.json();
    if(!r.ok)throw Error(d.error||"Erro ao consultar autorização");
-   setApproval(d.approval);setCampaignActive(d.campaignActive===true);if(d.approval?.messageText)setMessage(d.approval.messageText);else if(d.campaignActive===true){setApproachVariant("black_friday");setMessage(buildCaptureMessage(lead,"black_friday"));}if(d.approval?.approachVariant&&CAPTURE_APPROACHES.some(a=>a.id===d.approval.approachVariant))setApproachVariant(d.approval.approachVariant);setLoaded(true);
+   setApproval(d.approval);setCampaignActive(d.campaignActive===true);if(d.approval?.messageText)setMessage(d.approval.messageText);else if(yearEndWindow()){setApproachVariant(YEAR_END_VARIANT);setMessage(buildCaptureMessage(lead,YEAR_END_VARIANT));}else if(d.campaignActive===true){setApproachVariant("black_friday");setMessage(buildCaptureMessage(lead,"black_friday"));}if(d.approval?.approachVariant&&CAPTURE_APPROACHES.some(a=>a.id===d.approval.approachVariant))setApproachVariant(d.approval.approachVariant);setLoaded(true);
   }catch(e){setError(e.message)}finally{setBusy(false)}
  }
- async function generate(){if(!loaded){setError("Consulte a situação antes de gerar.");return}setBusy(true);setError("");setNotice("");try{const res=await fetch("/api/capture/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({leadId:lead.id,approachVariant})});const data=await res.json();if(!res.ok)throw Error(data.error||"Não foi possível gerar a mensagem");setMessage(data.message);setNotice(data.source==="ia"?"Mensagem personalizada pela IA. Revise e aprove antes do envio.":"Mensagem modelo preparada. Revise antes da aprovação.");}catch(e){setError(e.message)}finally{setBusy(false)}}
+ async function generate(){if(!loaded){setError("Consulte a situação antes de gerar.");return}setBusy(true);setError("");setNotice("");try{const res=await fetch("/api/capture/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({leadId:lead.id,approachVariant})});const data=await res.json();if(!res.ok)throw Error(data.error||"Não foi possível gerar a mensagem");setMessage(data.message);if(data.approachVariant)setApproachVariant(data.approachVariant);setNotice(data.source==="ia"?"Mensagem personalizada pela IA. Revise e aprove antes do envio.":"Mensagem modelo preparada. Revise antes da aprovação.");}catch(e){setError(e.message)}finally{setBusy(false)}}
  async function act(action){
   if(!loaded){setError("Clique primeiro em 'Consultar situação'.");return}
   if(action!=="save_phone"&&!confirm(action==="approve"?"Confirmar aprovação individual desta abordagem? Não haverá envio imediato.":"Rejeitar a primeira abordagem?"))return;
