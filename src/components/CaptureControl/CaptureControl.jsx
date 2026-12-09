@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useState} from "react";
 import s from "./CaptureControl.module.css";
+import CapturePromotions from "../CapturePromotions/CapturePromotions.jsx";
 export default function CaptureControl(){
  const [state,setState]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
  async function refresh(){
@@ -42,7 +43,7 @@ export default function CaptureControl(){
  }
  return <section className={s.panel}>
   <div><strong>Agente de Captação</strong><p>{state?.sessionMigrationRequired?"Bloqueado — histórico de outra sessão precisa ser integrado à conta permanente.":state?.running?"Ativo — aguardando o próximo ciclo permitido pelo worker.":"Pausado — nenhum novo envio de Captação será iniciado."}</p>
-  {state?.yearEnd&&(state.yearEnd.scheduled||state.yearEnd.active)&&<div className={s.campaign}><strong>Promoção de final de ano · R$ 350,00</strong><p>{state.yearEnd.active?"ATIVA — novos primeiros contatos incluem a promoção.":"PROGRAMADA — ativação automática em 09/12/2026."}</p><small>Landing page sem mensalidade, suporte de 30 dias e oferta de prévia gratuita. Válida até 20/12/2026.</small></div>}
+  <CapturePromotions/>
   <div className={s.campaign}><strong>Operação Black Friday · R$ 500</strong><p>{state?.campaign?.active?"ATIVA — novas aprovações com prévia gratuita e prioridade no envio.":"DESATIVADA — abordagem padrão."}</p><small>Página profissional, SEO avançado, apoio na presença no Google e Waze, hospedagem gratuita e 30 dias de suporte. Vigência técnica: novembro de 2026.</small><p>{state?.campaignApproved??0} aprovado(s) da campanha · {state?.campaignSent??0} enviado(s) com confirmação.</p></div>
   <small>Captação: {state?.running?"ligada":"desligada"} · Recuperação: {state?.recoveryRunning?"ligada":"desligada"} · 08h–18h, segunda a sábado · domingo sem envio automático · Captação até {state?.captureDailyLimit??20}/dia (inclui follow-ups) · Recuperação até 10/dia · intervalo de 30 min</small>
   {state?.sessionMigrationRequired&&<p role="alert" className={s.error}>Há registros de sessões antigas. Nenhum envio automático será iniciado. Encerre o LeadFlow e execute npm run whatsapp:account para consultar e migrar a fila sem perder histórico.</p>}
