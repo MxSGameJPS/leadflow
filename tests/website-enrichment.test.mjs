@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {candidateUrl,verifyWebsite,enrichPlaceResults} from "../src/services/places/websiteEnrichment.js";
+import {candidateUrl,emailDomainCandidate,verifyWebsite,enrichPlaceResults} from "../src/services/places/websiteEnrichment.js";
 import {normalizePlaceLead} from "../src/services/places/googlePlaces.js";
 
 const filters={country:"BR",city:"Dois Irmãos",state:"RS",category:"Padaria"};
@@ -50,4 +50,17 @@ test("unavailable browser prevents paid searches",async()=>{
   const out=await enrichPlaceResults(result,{...options,check:async()=>{throw Error("missing binary")},search:async()=>{assert.fail("must not query")}});
   assert.equal(out.websiteEnrichment.status,"browser_unavailable");
   assert.equal(out.results[0].site,lead.site);
+});
+
+test("business email candidate works without an external search key",async()=>{
+  assert.equal(emailDomainCandidate("contato@padariaestrela.com.br"),page.url);
+  for(const email of ["x@gmail.com","x@outlook.com","x@localhost","bad","x@facebook.com"])assert.equal(emailDomainCandidate(email),null);
+  const out=await enrichPlaceResults({...result,results:[{...lead,email:"contato@padariaestrela.com.br"}]},{...options,key:"",search:async()=>assert.fail("must not query")});
+  assert.equal(out.results[0].site,page.url);
+  assert.equal(out.websiteEnrichment.verified,1);
+  assert.equal(out.websiteEnrichment.webSearchConfigured,false);
+});
+test("successful email domain verification does not consume search credits",async()=>{
+  const out=await enrichPlaceResults({...result,results:[{...lead,email:"contato@padariaestrela.com.br"}]},{...options,search:async()=>assert.fail("must not query")});
+  assert.equal(out.websiteEnrichment.verified,1);
 });
