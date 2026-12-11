@@ -75,7 +75,7 @@ function ResultCard({ item, checked, onToggle, onAdd, busy, saved }) {
       <p><b>Presença</b><span className={item.hasOwnSite ? s.ownSite : s.opportunity}>{item.presenceType}</span></p>
     </div>
 
-    <div className={s.resultHint}>{item.problem}</div>
+    <div className={s.resultHint}>{item.problem}{item.websiteEnrichment?.status === "verified" && <small> · Site confirmado por pesquisa complementar</small>}{item.websiteEnrichment && item.websiteEnrichment.status !== "verified" && <small> · Site não confirmado pela pesquisa complementar</small>}</div>
     <div className={s.resultActions}>
       <button type="button" onClick={onAdd} disabled={busy}>{busy ? "Enviando…" : saved ? "Atualizar no CRM" : "Enviar para CRM"}</button>
       {wa && <a href={wa} target="_blank" rel="noopener noreferrer">Abrir possível WhatsApp</a>}
@@ -199,7 +199,9 @@ export default function LeadList({ initialLeads = [] }) {
       setHasSearched(true);
       setResultQuery("");
       setResultPresence("all");
-      setPlacesNotice(`${result.count} estabelecimentos encontrados para “${result.query}”.`);
+      const enrichment = result.websiteEnrichment;
+      const detail = enrichment?.status === "search_not_configured" && enrichment.eligible ? " Pesquisa complementar não configurada." : enrichment?.eligible && enrichment.status !== "disabled" ? ` Obscura: ${enrichment.verified} sites verificados, ${enrichment.notVerified} não confirmados, ${enrichment.failed + enrichment.skipped} pendentes ou com falha.` : "";
+      setPlacesNotice(`${result.count} estabelecimentos encontrados para “${result.query}”.${detail}`);
     } catch (error) {
       setPlacesNotice("Erro na busca: " + error.message + (places.length ? " Os resultados anteriores foram preservados." : ""));
     } finally {
@@ -333,9 +335,9 @@ export default function LeadList({ initialLeads = [] }) {
 
     {places.length > 0 && <section className={s.resultsSection}>
       <div className={s.resultContext}><strong>{resultFilters?.category} · {resultFilters?.city} / {resultFilters?.state}</strong><span>Resultados da última busca concluída</span></div>
-      <div className={s.resultFilters}><input aria-label="Buscar nos resultados" value={resultQuery} onChange={event=>setResultQuery(event.target.value)} placeholder="Filtrar por nome ou endereço"/><select aria-label="Filtrar resultados" value={resultPresence} onChange={event=>setResultPresence(event.target.value)}><option value="all">Todas as empresas</option><option value="no-site">Sem site próprio</option><option value="phone">Com telefone</option></select><select aria-label="Ordenar resultados" value={resultSort} onChange={event=>setResultSort(event.target.value)}><option value="score">Maior score</option><option value="name">Nome</option><option value="reviews">Mais avaliações</option></select><span>{resultVisible.length} de {places.length} exibidos</span></div>
+      <div className={s.resultFilters}><input aria-label="Buscar nos resultados" value={resultQuery} onChange={event=>setResultQuery(event.target.value)} placeholder="Filtrar por nome ou endereço"/><select aria-label="Filtrar resultados" value={resultPresence} onChange={event=>setResultPresence(event.target.value)}><option value="all">Todas as empresas</option><option value="no-site">Sem site próprio identificado</option><option value="phone">Com telefone</option></select><select aria-label="Ordenar resultados" value={resultSort} onChange={event=>setResultSort(event.target.value)}><option value="score">Maior score</option><option value="name">Nome</option><option value="reviews">Mais avaliações</option></select><span>{resultVisible.length} de {places.length} exibidos</span></div>
       <div className={s.resultsHeader}>
-        <div><strong>{places.length}</strong><span>resultados</span><strong className={s.opportunityNumber}>{withoutOwnSite}</strong><span>sem site próprio</span></div>
+        <div><strong>{places.length}</strong><span>resultados</span><strong className={s.opportunityNumber}>{withoutOwnSite}</strong><span>sem site próprio identificado</span></div>
         <div>
           <button type="button" onClick={toggleAllPlaces} disabled={!resultVisible.length}>{resultVisible.length>0&&resultVisible.every(item=>selected.has(item.placeId)) ? "Limpar seleção" : "Selecionar todos"}</button>
           <button type="button" disabled={!resultVisible.length} onClick={() => exportPlaces(resultVisible, "filtrados")}>Exportar CSV ({resultVisible.length})</button>
@@ -362,13 +364,13 @@ export default function LeadList({ initialLeads = [] }) {
       <div><span>WhatsApp confirmado</span><strong>{counts.whatsapp}</strong></div>
       <div><span>Com telefone</span><strong>{counts.phone}</strong></div>
       <div><span>Sem contato</span><strong>{counts.noContact}</strong></div>
-      <div><span>Sem site próprio</span><strong>{counts.noSite}</strong></div>
+      <div><span>Sem site próprio identificado</span><strong>{counts.noSite}</strong></div>
     </section>
 
     <section className={s.panel}>
       <div className={s.filters}>
         <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Buscar empresa, segmento, cidade…" />
-        <select value={contact} onChange={event => setContact(event.target.value)}><option value="all">Todos os contatos</option><option value="whatsapp">Com WhatsApp confirmado</option><option value="no-contact">Sem contato</option><option value="no-site">Sem site próprio</option></select>
+        <select value={contact} onChange={event => setContact(event.target.value)}><option value="all">Todos os contatos</option><option value="whatsapp">Com WhatsApp confirmado</option><option value="no-contact">Sem contato</option><option value="no-site">Sem site próprio identificado</option></select>
         <select value={grade} onChange={event => setGrade(event.target.value)}><option value="all">Todas as notas</option>{["A", "B", "C", "D"].map(item => <option key={item} value={item}>Nota {item}</option>)}</select>
         <span>{visible.length} exibidos</span>
       </div>
@@ -381,7 +383,7 @@ export default function LeadList({ initialLeads = [] }) {
             <td><span>{lead.city || lead.location || "Não informado"}</span><small>{lead.segment || "Sem segmento"}</small></td>
             <td><span className={`${s.grade} ${s["grade" + lead.grade]}`}>{lead.grade}</span><b className={s.score}>{lead.score}</b></td>
             <td>{lead.whatsapp ? <><b>{lead.whatsapp}</b><small>WhatsApp confirmado</small></> : lead.phone ? <><b>{lead.phone}</b><small>Telefone</small></> : lead.email ? <><b>{lead.email}</b><small>E-mail</small></> : <span className={s.missing}>Não encontrado</span>}</td>
-            <td>{lead.site ? <><a href={/^https?:/.test(lead.site) ? lead.site : "http://" + lead.site} target="_blank" rel="noopener noreferrer">Abrir presença</a><small>{lead.weakSite ? "Presença de terceiros ou fraca" : "Site próprio"}</small></> : lead.instagram ? <a href={lead.instagram} target="_blank" rel="noopener noreferrer">Instagram</a> : <span className={s.missing}>Sem site/rede</span>}</td>
+            <td>{lead.site ? <><a href={/^https?:/.test(lead.site) ? lead.site : "http://" + lead.site} target="_blank" rel="noopener noreferrer">Abrir presença</a><small>{lead.weakSite ? "Presença de terceiros ou fraca" : "Site próprio"}</small></> : lead.instagram ? <a href={lead.instagram} target="_blank" rel="noopener noreferrer">Instagram</a> : <span className={s.missing}>Site/rede não identificado</span>}</td>
             <td><span className={s.stage}>{STAGE_LABEL[lead.stage] || lead.stage}</span></td>
             <td><div className={s.rowActions}>{lead.mapsLink && <a href={lead.mapsLink} target="_blank" rel="noopener noreferrer">Maps</a>}<a href={"/crm/"+lead.id}>Abrir lead</a></div></td>
           </tr>)}</tbody>
