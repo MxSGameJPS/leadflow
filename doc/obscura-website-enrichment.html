@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pesquisa complementar de sites | LeadFlow</title></head>
+<body><main><h1>Pesquisa complementar de sites</h1>
+<p>Um cadastro sem endereço de site no Google Maps não significa que a empresa não tenha um site. O LeadFlow mantém a pesquisa existente e verifica candidatos encontrados em um índice web antes de classificar a oportunidade.</p>
+<h2>Configuração local</h2><p>Use uma versão atual do Obscura que ofereça os comandos <code>fetch</code>, <code>--eval</code> e <code>--obey-robots</code>. No Windows, confirme a instalação com <code>obscura --version</code>. Se o executável não estiver no PATH, configure <code>OBSCURA_BIN</code> com o caminho absoluto para obscura.exe.</p>
+<p>O Obscura é um navegador, não um índice de busca. O adaptador usa a API de pesquisa web da Brave para localizar candidatos. Configure uma chave própria no arquivo .env.local (não publique credenciais). Consulte os custos e condições do plano antes de ativar.</p>
+<pre>BRAVE_SEARCH_API_KEY=...
+LEADFLOW_OBSCURA_ENABLED=true
+# OBSCURA_BIN=C:\Ferramentas\obscura.exe</pre>
+<p>Reinicie o LeadFlow após configurar as variáveis. Para desativar a integração, use <code>LEADFLOW_OBSCURA_ENABLED=false</code>. Sem chave, os resultados originais permanecem disponíveis e a interface informa a falta de configuração.</p>
+<h2>Verificação e limites</h2><p>Para empresas sem site próprio identificado, a busca consulta até cinco resultados do índice e visita até três candidatos. O navegador respeita robots.txt e não habilita acesso à rede privada. A identificação exige nome no título, cidade e telefone correspondente na página; diretórios e redes sociais conhecidos são excluídos. É uma heurística conservadora, não uma prova de propriedade. Resultados inconclusivos não substituem dados existentes.</p>
+<p>Há até duas verificações simultâneas, limite de tempo global de três minutos e limites individuais de navegação. A pontuação é recalculada quando um site é verificado. A pesquisa não insere automaticamente nenhum lead no CRM e não modifica cadastros antigos em massa.</p>
+<h2>Testes</h2><pre>npm run test:search</pre><p>Os testes de regressão usam respostas simuladas. Para validar a instalação real, execute uma busca pequena com empresas conhecidas e compare os resultados com seus sites oficiais. Verifique também os casos sem telefone e os homônimos.</p>
+<h2>Referências</h2><p><a href="https://github.com/h4ckf0r0day/obscura/wiki/CLI-reference">Referência do Obscura</a> · <a href="https://api-dashboard.search.brave.com/documentation/services/web-search">API Brave Search</a></p>
+</main></body></html>
