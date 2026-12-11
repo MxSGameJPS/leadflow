@@ -45,3 +45,9 @@ test("existing sites are not queried; missing identity is not guessed",async()=>
   assert.equal(out.results[1].websiteEnrichment.status,"insufficient_identity");
   assert.equal(out.websiteEnrichment.skipped,1);
 });
+
+test("unavailable browser prevents paid searches",async()=>{
+  const out=await enrichPlaceResults(result,{...options,check:async()=>{throw Error("missing binary")},search:async()=>{assert.fail("must not query")}});
+  assert.equal(out.websiteEnrichment.status,"browser_unavailable");
+  assert.equal(out.results[0].site,lead.site);
+});
