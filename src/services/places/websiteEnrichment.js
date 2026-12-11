@@ -43,9 +43,17 @@ export async function findCandidates(lead, {key,fetchImpl=fetch,country="BR",sig
 
 const extract = '({url:location.href,title:document.title,text:(document.body?.innerText||"").slice(0,50000),phones:Array.from(document.querySelectorAll("a[href^=tel]")).slice(0,30).map(a=>a.getAttribute("href"))})';
 
+function browserEnv() {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(path|pathext|systemroot|windir|comspec|temp|tmp|home|userprofile|appdata|localappdata)$/i.test(name)));
+}
+
+async function checkObscura() {
+  await exec(process.env.OBSCURA_BIN || "obscura",["--version"],{env:browserEnv(),shell:false,windowsHide:true,timeout:5000,maxBuffer:8192});
+}
+
 export async function readWithObscura(url,{binary=process.env.OBSCURA_BIN || "obscura",signal}={}) {
   if (!candidateUrl(url)) throw new Error("URL candidata inválida");
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(path|pathext|systemroot|windir|comspec|temp|tmp|home|userprofile|appdata|localappdata)$/i.test(name)));
+  const env = browserEnv();
   const {stdout} = await exec(binary,["fetch",url,"--obey-robots","--timeout","12","--quiet","--eval",extract],{env,shell:false,windowsHide:true,timeout:18000,maxBuffer:512*1024,signal});
   return JSON.parse(stdout.trim());
 }
@@ -55,7 +63,7 @@ export function applyWebsite(lead, finding, filters) {
   return {...lead,...normalized,instagram:lead.instagram || normalized.instagram,websiteEnrichment:{status:"verified",...finding}};
 }
 
-export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_API_KEY,enabled=process.env.LEADFLOW_OBSCURA_ENABLED !== "false",search=findCandidates,read=readWithObscura,budgetMs=180000}={}) {
+export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_API_KEY,enabled=process.env.LEADFLOW_OBSCURA_ENABLED !== "false",search=findCandidates,read=readWithObscura,check=read===readWithObscura?checkObscura:async()=>{},budgetMs=180000}={}) {
   const rows = [...result.results];
   const pending = rows.map((lead,index)=>({lead,index})).filter(({lead})=>!lead.hasOwnSite);
   const summary = {eligible:pending.length,verified:0,notVerified:0,failed:0,skipped:0,status:"completed"};
@@ -63,6 +71,13 @@ export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_A
     summary.status = enabled ? "search_not_configured" : "disabled";
     summary.skipped = pending.length;
     return {...result,results:rows.map(lead=>lead.hasOwnSite?lead:{...lead,websiteEnrichment:{status:summary.status}}),websiteEnrichment:summary};
+  }
+  if (pending.length) {
+    try { await check(); }
+    catch {
+      summary.status="browser_unavailable";summary.skipped=pending.length;
+      return {...result,results:rows.map(lead=>lead.hasOwnSite?lead:{...lead,websiteEnrichment:{status:summary.status}}),websiteEnrichment:summary};
+    }
   }
   const deadline = AbortSignal.timeout(budgetMs);
   let cursor=0;
