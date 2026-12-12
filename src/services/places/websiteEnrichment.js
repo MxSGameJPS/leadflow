@@ -82,15 +82,35 @@ export function websiteSearchProvider(value = process.env.LEADFLOW_WEBSITE_SEARC
   return "none";
 }
 
+export function classifyEnrichmentError(error, stage) {
+  const safeErrors = new Set(["COMMAND_TIMEOUT","COMMAND_NOT_FOUND","COMMAND_EXIT","COMMAND_FAILED","COMMAND_UNSAFE_ARGUMENT","EXA_NO_URLS","EXA_PROTOCOL_ERROR","ENOENT","ETIMEDOUT","ABORT_ERR","ERR_CHILD_PROCESS_STDIO_MAXBUFFER"]);
+  if (error?.name === "AbortError" || error?.code === "ABORT_ERR") return "ABORT_ERR";
+  if (error?.killed || error?.name === "TimeoutError") return "TIMEOUT";
+  if (error instanceof SyntaxError) return "INVALID_JSON";
+  if (stage === "navigation" || stage === "browser_check") {
+    const stderr = typeof error?.stderr === "string" ? error.stderr.slice(0,8192) : "";
+    if (/\b(?:robots\.txt|robots policy)\b/i.test(stderr) && /\b(?:denied|disallowed|blocked|forbidden|not allowed|refused)\b/i.test(stderr)) return "ROBOTS_RESTRICTED";
+    if (/\b(?:timed out|timeout|deadline exceeded)\b/i.test(stderr)) return "TIMEOUT";
+    if (/\b(?:certificate|TLS handshake|SSL error)\b/i.test(stderr)) return "TLS_ERROR";
+    if (/\b(?:DNS|failed to resolve|name resolution|no such host)\b/i.test(stderr)) return "DNS_ERROR";
+    if (/\b(?:connection refused|connection reset|network unreachable|connection closed)\b/i.test(stderr)) return "NETWORK_ERROR";
+    const http = stderr.match(/\bHTTP(?:\/[0-9.]+)?(?:\s+(?:status(?:\s+code)?|error))?\s*[:=]?\s*([45][0-9]{2})\b/i);
+    if (http) return "HTTP_" + http[1];
+    if (typeof error?.code === "number" && Number.isInteger(error.code) && error.code >= 0 && error.code <= 4294967295) return "BROWSER_EXIT_" + error.code;
+    if (["SIGTERM","SIGKILL","SIGABRT","SIGSEGV","SIGINT"].includes(error?.signal)) return "BROWSER_" + error.signal;
+  }
+  if (safeErrors.has(error?.code)) return error.code;
+  return "UNKNOWN";
+}
+
 export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_API_KEY,provider=websiteSearchProvider(undefined,key),exaSearch=searchExaWebsiteUrls,enabled=process.env.LEADFLOW_OBSCURA_ENABLED !== "false",search=findCandidates,read=readWithObscura,check=read===readWithObscura?checkObscura:async()=>{},budgetMs=180000}={}) {
   const rows = [...result.results];
   const pending = rows.map((lead,index)=>({lead,index})).filter(({lead})=>!lead.hasOwnSite);
   const searchProvider = websiteSearchProvider(provider,key);
   const webSearchConfigured = searchProvider !== "none";
-  const summary = {eligible:pending.length,verified:0,notVerified:0,failed:0,skipped:0,status:"completed",webSearchConfigured,searchProvider,searchRequests:0,candidatePages:0,statusCounts:{},errorCounts:{}};
-  const safeErrors = new Set(["COMMAND_TIMEOUT","COMMAND_NOT_FOUND","COMMAND_EXIT","COMMAND_FAILED","COMMAND_UNSAFE_ARGUMENT","EXA_NO_URLS","EXA_PROTOCOL_ERROR","ENOENT","ETIMEDOUT","ABORT_ERR"]);
+  const summary = {eligible:pending.length,verified:0,notVerified:0,failed:0,skipped:0,status:"completed",webSearchConfigured,searchProvider,searchRequests:0,candidatePages:0,readablePages:0,statusCounts:{},errorCounts:{}};
   function recordError(error,stage) {
-    const code = safeErrors.has(error?.code) ? error.code : error instanceof SyntaxError ? "INVALID_JSON" : error?.killed ? "TIMEOUT" : "UNKNOWN";
+    const code = classifyEnrichmentError(error,stage);
     const label = stage + ":" + code;
     summary.errorCounts[label]=(summary.errorCounts[label] || 0)+1;
     return code;
@@ -133,7 +153,12 @@ export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_A
         async function inspect(url) {
           if (deadline.aborted) return;
           summary.candidatePages++;
-          try { found=verifyWebsite(lead,await read(url,{signal:deadline}),result.filters?.country || "BR"); }
+          try {
+            const page=await read(url,{signal:deadline});
+            if (!page || typeof page.url !== "string" || typeof page.title !== "string" || typeof page.text !== "string") throw new SyntaxError("Resposta do navegador incompatível.");
+            summary.readablePages++;
+            found=verifyWebsite(lead,page,result.filters?.country || "BR");
+          }
           catch (error) { errors++; recordError(error,"navigation"); }
         }
         if (domain) await inspect(domain);
