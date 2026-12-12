@@ -5,7 +5,7 @@ import { searchExaWebsiteUrls } from "./exaWebsiteSearch.js";
 import { classifyWebsite, normalizePlaceLead, normalizePhoneDigits } from "./googlePlaces.js";
 
 const exec = promisify(execFile);
-const blocked = ["google.com","google.com.br","bing.com","brave.com","yahoo.com","duckduckgo.com","instagram.com","facebook.com","linkedin.com","tiktok.com","youtube.com","whatsapp.com","wa.me","tripadvisor.com","tripadvisor.com.br","guiamais.com.br","telelistas.net","econodata.com.br","cnpj.biz","solutudo.com.br","apontador.com.br","restaurantguru.com","yelp.com","reclameaqui.com.br","jusbrasil.com.br","mapquest.com","waze.com","linktr.ee","ifood.com.br"];
+const blocked = ["google.com","google.com.br","bing.com","brave.com","yahoo.com","duckduckgo.com","instagram.com","facebook.com","linkedin.com","tiktok.com","youtube.com","whatsapp.com","wa.me","tripadvisor.com","tripadvisor.com.br","guiamais.com.br","telelistas.net","econodata.com.br","cnpj.biz","solutudo.com.br","apontador.com.br","restaurantguru.com","yelp.com","reclameaqui.com.br","jusbrasil.com.br","mapquest.com","waze.com","linktr.ee","ifood.com.br","wikipedia.org","wikidata.org","r.jina.ai"];
 const normalize = value => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
 const contains = (text,value) => Boolean(normalize(value)) && (" "+normalize(text)+" ").includes(" "+normalize(value)+" ");
 
