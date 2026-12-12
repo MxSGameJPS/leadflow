@@ -201,7 +201,11 @@ export default function LeadList({ initialLeads = [] }) {
       setResultPresence("all");
       const enrichment = result.websiteEnrichment;
       const detail = enrichment?.status === "search_not_configured" && enrichment.eligible ? " Pesquisa complementar não configurada." : enrichment?.status === "browser_unavailable" && enrichment.eligible ? " Obscura indisponível; verifique a instalação." : enrichment?.eligible && enrichment.status !== "disabled" ? ` Obscura${enrichment.searchProvider === "exa" ? " + Exa" : enrichment.searchProvider === "brave" ? " + Brave" : ""}: ${enrichment.verified} sites verificados, ${enrichment.notVerified} não confirmados, ${enrichment.failed + enrichment.skipped} pendentes ou com falha.${enrichment.webSearchConfigured ? "" : " Busca web não configurada; apenas domínios de e-mail são verificados."}` : "";
-      setPlacesNotice(`${result.count} estabelecimentos encontrados para “${result.query}”.${detail}`);
+      const labels = {search_error:"falha na pesquisa",verification_error:"falha na navegação",search_provider_unavailable:"provedor suspenso no lote",insufficient_identity:"dados insuficientes",budget_exhausted:"tempo do lote esgotado",search_budget_exhausted:"limite de consultas",search_not_configured:"pesquisa não configurada",browser_unavailable:"Obscura indisponível"};
+      const reasons = Object.entries(enrichment?.statusCounts || {}).filter(([key])=>labels[key]).map(([key,count])=>count+" "+labels[key]).join(", ");
+      const codes = Object.entries(enrichment?.errorCounts || {}).map(([key,count])=>key+" ("+count+")").join(", ");
+      const diagnostics = enrichment?.eligible ? ` Consultas: ${enrichment.searchRequests ?? 0}; páginas visitadas: ${enrichment.candidatePages ?? 0}.${reasons ? " Motivos: "+reasons+"." : ""}${codes ? " Diagnóstico: "+codes+"." : ""}` : "";
+      setPlacesNotice(`${result.count} estabelecimentos encontrados para “${result.query}”.${detail}${diagnostics}`);
     } catch (error) {
       setPlacesNotice("Erro na busca: " + error.message + (places.length ? " Os resultados anteriores foram preservados." : ""));
     } finally {
