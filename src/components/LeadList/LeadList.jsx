@@ -200,7 +200,7 @@ export default function LeadList({ initialLeads = [] }) {
       setResultQuery("");
       setResultPresence("all");
       const enrichment = result.websiteEnrichment;
-      const detail = enrichment?.status === "search_not_configured" && enrichment.eligible ? " Pesquisa complementar não configurada." : enrichment?.status === "browser_unavailable" && enrichment.eligible ? " Obscura indisponível; verifique a instalação." : enrichment?.eligible && enrichment.status !== "disabled" ? ` Obscura: ${enrichment.verified} sites verificados, ${enrichment.notVerified} não confirmados, ${enrichment.failed + enrichment.skipped} pendentes ou com falha.${enrichment.webSearchConfigured ? "" : " Busca web sem chave; apenas domínios de e-mail são verificados."}` : "";
+      const detail = enrichment?.status === "search_not_configured" && enrichment.eligible ? " Pesquisa complementar não configurada." : enrichment?.status === "browser_unavailable" && enrichment.eligible ? " Obscura indisponível; verifique a instalação." : enrichment?.eligible && enrichment.status !== "disabled" ? ` Obscura${enrichment.searchProvider === "exa" ? " + Exa" : enrichment.searchProvider === "brave" ? " + Brave" : ""}: ${enrichment.verified} sites verificados, ${enrichment.notVerified} não confirmados, ${enrichment.failed + enrichment.skipped} pendentes ou com falha.${enrichment.webSearchConfigured ? "" : " Busca web não configurada; apenas domínios de e-mail são verificados."}` : "";
       setPlacesNotice(`${result.count} estabelecimentos encontrados para “${result.query}”.${detail}`);
     } catch (error) {
       setPlacesNotice("Erro na busca: " + error.message + (places.length ? " Os resultados anteriores foram preservados." : ""));
