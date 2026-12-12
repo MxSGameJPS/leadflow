@@ -121,7 +121,8 @@ function prepareCommand(command, args) {
   };
 }
 
-export async function runIntentCommand(command, args = [], { timeoutMs = 30000, env = {} } = {}) {
+export async function runIntentCommand(command, args = [], { timeoutMs = 30000, env = {}, signal } = {}) {
+  signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     let prepared;
     try {
@@ -133,6 +134,7 @@ export async function runIntentCommand(command, args = [], { timeoutMs = 30000, 
 
     const child = spawn(prepared.command, prepared.args, {
       cwd: process.cwd(),
+      signal,
       env: { ...process.env, ...env },
       windowsHide: true,
       shell: false,
@@ -167,7 +169,7 @@ export async function runIntentCommand(command, args = [], { timeoutMs = 30000, 
       const missing = error?.code === "ENOENT";
       reject(new IntentCommandError(
         missing ? `${command} não está instalado ou não está no PATH.` : `${command} falhou: ${error.message}`,
-        { code: missing ? "COMMAND_NOT_FOUND" : "COMMAND_FAILED", command, stderr },
+        { code: error?.code === "ABORT_ERR" ? "ABORT_ERR" : missing ? "COMMAND_NOT_FOUND" : "COMMAND_FAILED", command, stderr },
       ));
     });
     child.on("close", code => {
