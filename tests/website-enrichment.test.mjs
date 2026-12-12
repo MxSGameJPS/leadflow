@@ -211,3 +211,23 @@ test("a verified website takes precedence over a restricted candidate",async()=>
   assert.equal(out.websiteEnrichment.restricted,0);
   assert.equal(out.websiteEnrichment.failed,0);
 });
+
+test("progress emits one terminal update for every eligible lead",async()=>{
+  const missing={...lead,placeId:"missing",phone:null};
+  const existing={...lead,placeId:"existing",hasOwnSite:true};
+  const events=[];
+  const out=await enrichPlaceResults({...result,results:[lead,missing,existing]},{...options,onProgress:item=>events.push(item)});
+  assert.equal(events.length,2);
+  assert.deepEqual(events.map(item=>item.websiteEnrichment.status).sort(),["insufficient_identity","verified"]);
+  assert.equal(out.results[2],existing);
+});
+test("cancelled enrichment stops new searches and preserves original lead data",async()=>{
+  const controller=new AbortController();
+  controller.abort();
+  const events=[];
+  const out=await enrichPlaceResults(result,{...options,signal:controller.signal,onProgress:item=>events.push(item),search:async()=>assert.fail("must not query"),read:async()=>assert.fail("must not navigate")});
+  assert.equal(out.websiteEnrichment.skipped,1);
+  assert.equal(out.results[0].websiteEnrichment.status,"cancelled");
+  assert.equal(out.results[0].site,lead.site);
+  assert.equal(events.length,1);
+});
