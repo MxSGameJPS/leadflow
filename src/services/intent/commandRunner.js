@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import os from "node:os";
+import { runtimeAppDataDirectory } from "./runtimeDirectories.js";
 import path from "node:path";
 
 const MAX_OUTPUT = 4 * 1024 * 1024;
@@ -61,7 +61,7 @@ function whereWindows(command) {
 }
 
 function commonWindowsShims(command) {
-  const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+  const appData = runtimeAppDataDirectory();
   const npmPrefix = String(process.env.npm_config_prefix || "").trim();
   const roots = [
     path.join(appData, "npm"),
