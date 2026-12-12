@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { decodeSmart } from "../../services/imports/parseLeads.js";
 import { buildPlacesCsv, placesCsvFilename } from "../../services/exports/placeResultsCsv.js";
 import { buildLeadsJson, buildLeadsVCard, leadExportFilename } from "../../services/exports/leadExports.js";
 import { importTextAction } from "../../app/actions/leads.js";
-import { addPlacesToCrmAction, listCitiesAction, searchPlacesAction } from "../../app/actions/places.js";
+import { addPlacesToCrmAction, listCitiesAction } from "../../app/actions/places.js";
 import s from "./LeadList.module.css";
+import { readPlaceSearchStream, mergePlaceUpdate } from "../../services/places/searchStreamClient.js";
 import {uniquePlaces,filterPlaceResults,searchKey} from "../../services/places/searchResults.js";
 
 const STAGE_LABEL = {
@@ -75,9 +76,9 @@ function ResultCard({ item, checked, onToggle, onAdd, busy, saved }) {
       <p><b>Presença</b><span className={item.hasOwnSite ? s.ownSite : s.opportunity}>{item.presenceType}</span></p>
     </div>
 
-    <div className={s.resultHint}>{item.problem}{item.websiteEnrichment?.status === "verified" && <small> · Site confirmado por pesquisa complementar</small>}{item.websiteEnrichment && item.websiteEnrichment.status !== "verified" && <small> · {item.websiteEnrichment.status === "access_restricted" ? "Verificação inconclusiva: acesso restrito" : "Site não confirmado pela pesquisa complementar"}</small>}</div>
+    <div className={s.resultHint}>{item.problem}{item.websiteEnrichment?.status === "verified" && <small> · Site confirmado por pesquisa complementar</small>}{item.websiteEnrichment && item.websiteEnrichment.status !== "verified" && <small> · {item.websiteEnrichment.status === "pending" ? "Aguardando pesquisa complementar" : ["cancelled","interrupted"].includes(item.websiteEnrichment.status) ? "Verificação interrompida; site não confirmado" : item.websiteEnrichment.status === "access_restricted" ? "Verificação inconclusiva: acesso restrito" : "Site não confirmado pela pesquisa complementar"}</small>}</div>
     <div className={s.resultActions}>
-      <button type="button" onClick={onAdd} disabled={busy}>{busy ? "Enviando…" : saved ? "Atualizar no CRM" : "Enviar para CRM"}</button>
+      <button type="button" onClick={onAdd} disabled={busy}>{busy ? item.websiteEnrichment?.status === "pending" ? "Aguardando verificação…" : "Aguarde…" : saved ? "Atualizar no CRM" : "Enviar para CRM"}</button>
       {wa && <a href={wa} target="_blank" rel="noopener noreferrer">Abrir possível WhatsApp</a>}
       {item.email && <a href={"mailto:" + item.email}>E-mail</a>}
       {item.site && <a href={item.site} target="_blank" rel="noopener noreferrer">Abrir presença</a>}
@@ -108,6 +109,10 @@ export default function LeadList({ initialLeads = [] }) {
   const [citiesRetry,setCitiesRetry]=useState(0);
   const [selected, setSelected] = useState(() => new Set());
   const [searching, setSearching] = useState(false);
+  const [enriching, setEnriching] = useState(false);
+  const [progress, setProgress] = useState({ total: 0, completed: 0 });
+  const activeSearch = useRef(null);
+  useEffect(() => () => { activeSearch.current?.abort(); activeSearch.current = null; }, []);
   const [addingIds, setAddingIds] = useState(() => new Set());
   const [placesNotice, setPlacesNotice] = useState("");
 
@@ -187,30 +192,75 @@ export default function LeadList({ initialLeads = [] }) {
 
   async function runPlacesSearch(event) {
     event.preventDefault();
-    if(searching || addingIds.size) return;
+    if (searching || enriching || activeSearch.current || addingIds.size) return;
     const snapshot = { ...filters };
+    const controller = new AbortController();
+    activeSearch.current = controller;
+    let baseReady = false;
+    const completed = new Set();
     setSearching(true);
     setPlacesNotice("");
     try {
-      const result = await searchPlacesAction(snapshot);
-      setPlaces(uniquePlaces(result.results || []));
-      setSelected(new Set());
-      setResultFilters(snapshot);
-      setHasSearched(true);
-      setResultQuery("");
-      setResultPresence("all");
-      const enrichment = result.websiteEnrichment;
-      const detail = enrichment?.status === "search_not_configured" && enrichment.eligible ? " Pesquisa complementar não configurada." : enrichment?.status === "browser_unavailable" && enrichment.eligible ? " Obscura indisponível; verifique a instalação." : enrichment?.eligible && enrichment.status !== "disabled" ? ` Obscura${enrichment.searchProvider === "exa" ? " + Exa" : enrichment.searchProvider === "brave" ? " + Brave" : ""}: ${enrichment.verified} sites verificados, ${enrichment.notVerified} não confirmados, ${enrichment.restricted ?? 0} com acesso restrito, ${enrichment.failed} com falha, ${enrichment.skipped} não processados.${enrichment.webSearchConfigured ? "" : " Busca web não configurada; apenas domínios de e-mail são verificados."}` : "";
-      const labels = {access_restricted:"acesso restrito",search_error:"falha na pesquisa",verification_error:"falha na navegação",search_provider_unavailable:"provedor suspenso no lote",insufficient_identity:"dados insuficientes",budget_exhausted:"tempo do lote esgotado",search_budget_exhausted:"limite de consultas",search_not_configured:"pesquisa não configurada",browser_unavailable:"Obscura indisponível"};
-      const reasons = Object.entries(enrichment?.statusCounts || {}).filter(([key])=>labels[key]).map(([key,count])=>count+" "+labels[key]).join(", ");
-      const codes = Object.entries(enrichment?.errorCounts || {}).map(([key,count])=>key+" ("+count+")").join(", ");
-      const diagnostics = enrichment?.eligible ? ` Consultas: ${enrichment.searchRequests ?? 0}; tentativas de navegação: ${enrichment.candidatePages ?? 0}; páginas lidas: ${enrichment.readablePages ?? 0}.${reasons ? " Motivos: "+reasons+"." : ""}${codes ? " Diagnóstico: "+codes+"." : ""}` : "";
-      setPlacesNotice(`${result.count} estabelecimentos encontrados para “${result.query}”.${detail}${diagnostics}`);
+      await readPlaceSearchStream(snapshot, { signal: controller.signal, onEvent: message => {
+        if (activeSearch.current !== controller || controller.signal.aborted) return;
+        if (message.type === "base") {
+          const result = message.result;
+          const rows = uniquePlaces(result.results || []);
+          const total = rows.filter(item => !item.hasOwnSite).length;
+          baseReady = true;
+          setPlaces(rows.map(item => item.hasOwnSite ? item : { ...item, websiteEnrichment: { status: "pending" } }));
+          setSelected(new Set());
+          setResultFilters(snapshot);
+          setHasSearched(true);
+          setResultQuery("");
+          setResultPresence("all");
+          setProgress({ total, completed: 0 });
+          setEnriching(true);
+          setSearching(false);
+          setPlacesNotice(`${result.count} estabelecimentos encontrados para “${result.query}”. Pesquisa complementar em andamento.`);
+        } else if (message.type === "lead") {
+          completed.add(message.item.placeId);
+          setPlaces(current => mergePlaceUpdate(current, message.item));
+          setProgress(current => ({ ...current, completed: Math.min(current.total, completed.size) }));
+        } else if (message.type === "done") {
+          const result = message.result;
+          setPlaces(uniquePlaces(result.results || []));
+          setProgress(current => ({ ...current, completed: current.total }));
+          const enrichment = result.websiteEnrichment;
+          const detail = enrichment?.status === "search_not_configured" && enrichment.eligible ? " Pesquisa complementar não configurada." : enrichment?.status === "browser_unavailable" && enrichment.eligible ? " Obscura indisponível; verifique a instalação." : enrichment?.eligible && enrichment.status !== "disabled" ? ` Obscura${enrichment.searchProvider === "exa" ? " + Exa" : enrichment.searchProvider === "brave" ? " + Brave" : ""}: ${enrichment.verified} sites verificados, ${enrichment.notVerified} não confirmados, ${enrichment.restricted ?? 0} com acesso restrito, ${enrichment.failed} com falha, ${enrichment.skipped} não processados.${enrichment.webSearchConfigured ? "" : " Busca web não configurada; apenas domínios de e-mail são verificados."}` : "";
+          const labels = {access_restricted:"acesso restrito",search_error:"falha na pesquisa",verification_error:"falha na navegação",search_provider_unavailable:"provedor suspenso no lote",insufficient_identity:"dados insuficientes",budget_exhausted:"tempo do lote esgotado",search_budget_exhausted:"limite de consultas",search_not_configured:"pesquisa não configurada",browser_unavailable:"Obscura indisponível"};
+          const reasons = Object.entries(enrichment?.statusCounts || {}).filter(([key])=>labels[key]).map(([key,count])=>count+" "+labels[key]).join(", ");
+          const codes = Object.entries(enrichment?.errorCounts || {}).map(([key,count])=>key+" ("+count+")").join(", ");
+          const diagnostics = enrichment?.eligible ? ` Consultas: ${enrichment.searchRequests ?? 0}; tentativas de navegação: ${enrichment.candidatePages ?? 0}; páginas lidas: ${enrichment.readablePages ?? 0}.${reasons ? " Motivos: "+reasons+"." : ""}${codes ? " Diagnóstico: "+codes+"." : ""}` : "";
+          setPlacesNotice(`${result.count} estabelecimentos encontrados para “${result.query}”.${detail}${diagnostics}`);
+        }
+      } });
     } catch (error) {
-      setPlacesNotice("Erro na busca: " + error.message + (places.length ? " Os resultados anteriores foram preservados." : ""));
+      if (activeSearch.current !== controller || controller.signal.aborted) return;
+      if (baseReady) {
+        setPlaces(current => current.map(item => item.websiteEnrichment?.status === "pending" ? { ...item, websiteEnrichment: { status: "interrupted" } } : item));
+        setPlacesNotice("Pesquisa complementar interrompida. Os resultados e as verificações já concluídas foram preservados.");
+      } else {
+        setPlacesNotice("Erro na busca: " + error.message + (places.length ? " Os resultados anteriores foram preservados." : ""));
+      }
     } finally {
-      setSearching(false);
+      if (activeSearch.current === controller) {
+        activeSearch.current = null;
+        setSearching(false);
+        setEnriching(false);
+      }
     }
+  }
+
+  function cancelEnrichment() {
+    if (!enriching) return;
+    const controller = activeSearch.current;
+    activeSearch.current = null;
+    controller?.abort();
+    setEnriching(false);
+    setSearching(false);
+    setPlaces(current => current.map(item => item.websiteEnrichment?.status === "pending" ? { ...item, websiteEnrichment: { status: "cancelled" } } : item));
+    setPlacesNotice("Pesquisa complementar interrompida. Os resultados do Google Maps e as verificações já concluídas foram preservados; os demais continuam sem confirmação.");
   }
 
   function togglePlace(id) {
@@ -252,6 +302,7 @@ export default function LeadList({ initialLeads = [] }) {
   }
 
   function exportPlaces(items, scope) {
+    if (enriching) return;
     try {
       const csv = buildPlacesCsv(items, resultFilters||filters);
       downloadText(csv, placesCsvFilename(resultFilters||filters, scope), "text/csv;charset=utf-8");
@@ -262,7 +313,7 @@ export default function LeadList({ initialLeads = [] }) {
   }
 
   async function sendPlacesToCrm(items) {
-    if(searching||items.some(item=>addingIds.has(item.placeId)))return;
+    if(searching||enriching||items.some(item=>addingIds.has(item.placeId)))return;
     const ids = items.map(item => item.placeId);
     setAddingIds(current => new Set([...current, ...ids]));
     setPlacesNotice("");
@@ -327,30 +378,31 @@ export default function LeadList({ initialLeads = [] }) {
           : <input required value={filters.city} onChange={event => updateFilter("city", event.target.value)} placeholder="Informe a cidade" />}</label>
         <label><span>Bairro opcional</span><input value={filters.neighborhood} onChange={event => updateFilter("neighborhood", event.target.value)} placeholder="Ex.: Centro" /></label>
         <label><span>Nicho</span><input required list="lead-niches" value={filters.category} onChange={event=>updateFilter("category",event.target.value)} placeholder="Digite ou escolha um nicho"/><datalist id="lead-niches">{CATEGORIES.map(item=><option key={item} value={item}/>)}</datalist></label>
-        <button className={s.searchButton} type="submit" disabled={searching || addingIds.size>0 || !filters.city.trim() || !filters.category.trim() || cityDisabled}>{searching ? "Buscando…" : "Buscar"}</button>
+        <button className={s.searchButton} type="submit" disabled={searching || enriching || addingIds.size>0 || !filters.city.trim() || !filters.category.trim() || cityDisabled}>{searching ? "Buscando…" : enriching ? "Verificando…" : "Buscar"}</button>
       </form>
       {citiesError && filters.country === "BR" && <div className={s.cityError}>Não foi possível carregar as cidades pelo IBGE: {citiesError} <button type="button" onClick={()=>setCitiesRetry(value=>value+1)}>Tentar novamente</button></div>}
       <div className={s.quantityRow}><span>Quantidade</span>{[20, 40, 60].map(value => <button type="button" key={value} className={filters.count === value ? s.quantityActive : ""} onClick={() => updateFilter("count", value)}>{value}</button>)}<small>Até a quantidade escolhida. A disponibilidade depende da cidade e do nicho.</small></div>
     </section>
 
     {searching&&<div className={s.searchStatus} role="status"><strong>Buscando empresas…</strong><span>A busca pode levar alguns minutos. Os resultados anteriores continuam disponíveis.</span></div>}
+    {enriching && <div className={s.searchStatus} role="status"><div className={s.enrichmentProgress}><strong>Pesquisa complementar em andamento</strong><progress max={Math.max(1, progress.total)} value={progress.completed} aria-label="Progresso da verificação de sites"/><span>{progress.completed} de {progress.total} leads processados. Você pode revisar e selecionar empresas enquanto aguarda.</span></div><button type="button" className={s.cancelSearch} onClick={cancelEnrichment}>Interromper verificação</button></div>}
     {hasSearched&&!places.length&&!searching&&<div className={s.empty}>Nenhuma empresa encontrada. Tente outro nicho ou remova o bairro.</div>}
     {placesNotice && <div className={placesNotice.startsWith("Erro") ? s.error : s.notice}>{placesNotice}</div>}
 
     {places.length > 0 && <section className={s.resultsSection}>
-      <div className={s.resultContext}><strong>{resultFilters?.category} · {resultFilters?.city} / {resultFilters?.state}</strong><span>Resultados da última busca concluída</span></div>
+      <div className={s.resultContext}><strong>{resultFilters?.category} · {resultFilters?.city} / {resultFilters?.state}</strong><span>{enriching ? "Resultados do Google Maps · verificação em andamento" : "Resultados da última busca"}</span></div>
       <div className={s.resultFilters}><input aria-label="Buscar nos resultados" value={resultQuery} onChange={event=>setResultQuery(event.target.value)} placeholder="Filtrar por nome ou endereço"/><select aria-label="Filtrar resultados" value={resultPresence} onChange={event=>setResultPresence(event.target.value)}><option value="all">Todas as empresas</option><option value="no-site">Sem site próprio identificado</option><option value="phone">Com telefone</option></select><select aria-label="Ordenar resultados" value={resultSort} onChange={event=>setResultSort(event.target.value)}><option value="score">Maior score</option><option value="name">Nome</option><option value="reviews">Mais avaliações</option></select><span>{resultVisible.length} de {places.length} exibidos</span></div>
       <div className={s.resultsHeader}>
         <div><strong>{places.length}</strong><span>resultados</span><strong className={s.opportunityNumber}>{withoutOwnSite}</strong><span>sem site próprio identificado</span></div>
         <div>
           <button type="button" onClick={toggleAllPlaces} disabled={!resultVisible.length}>{resultVisible.length>0&&resultVisible.every(item=>selected.has(item.placeId)) ? "Limpar seleção" : "Selecionar todos"}</button>
-          <button type="button" disabled={!resultVisible.length} onClick={() => exportPlaces(resultVisible, "filtrados")}>Exportar CSV ({resultVisible.length})</button>
-          <button type="button" disabled={!selectedItems.length} onClick={() => exportPlaces(selectedItems, "selecionados")}>Exportar selecionados ({selectedItems.length})</button>
-          <button type="button" className={s.sendSelected} disabled={searching || !selectedItems.length || selectedItems.some(item => addingIds.has(item.placeId))} onClick={() => sendPlacesToCrm(selectedItems)}>Enviar selecionados ({selectedItems.length})</button>
+          <button type="button" disabled={enriching || !resultVisible.length} onClick={() => exportPlaces(resultVisible, "filtrados")}>Exportar CSV ({resultVisible.length})</button>
+          <button type="button" disabled={enriching || !selectedItems.length} onClick={() => exportPlaces(selectedItems, "selecionados")}>Exportar selecionados ({selectedItems.length})</button>
+          <button type="button" className={s.sendSelected} disabled={searching || enriching || !selectedItems.length || selectedItems.some(item => addingIds.has(item.placeId))} onClick={() => sendPlacesToCrm(selectedItems)}>Enviar selecionados ({selectedItems.length})</button>
         </div>
       </div>
       {!resultVisible.length&&<div className={s.empty}>Nenhum resultado corresponde ao filtro atual.</div>}
-      <div className={s.resultsGrid}>{resultVisible.map(item => <ResultCard key={item.placeId} item={item} checked={selected.has(item.placeId)} onToggle={() => togglePlace(item.placeId)} onAdd={() => sendPlacesToCrm([item])} busy={searching||addingIds.has(item.placeId)} saved={knownIds.has(item.placeId)} />)}</div>
+      <div className={s.resultsGrid}>{resultVisible.map(item => <ResultCard key={item.placeId} item={item} checked={selected.has(item.placeId)} onToggle={() => togglePlace(item.placeId)} onAdd={() => sendPlacesToCrm([item])} busy={searching||enriching||addingIds.has(item.placeId)} saved={knownIds.has(item.placeId)} />)}</div>
     </section>}
 
     {notice && <div className={notice.startsWith("Erro") ? s.error : s.notice}>{notice}</div>}
