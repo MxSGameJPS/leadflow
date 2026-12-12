@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {candidateUrl,emailDomainCandidate,verifyWebsite,enrichPlaceResults,websiteSearchProvider,classifyEnrichmentError} from "../src/services/places/websiteEnrichment.js";
+import {candidateUrl,emailDomainCandidate,verifyWebsite,enrichPlaceResults,websiteSearchProvider,classifyEnrichmentError,selectWebsiteCandidates} from "../src/services/places/websiteEnrichment.js";
 import {extractExaResultUrls,searchExaWebsiteUrls,WEBSITE_SEARCH_OBJECTIVE} from "../src/services/places/exaWebsiteSearch.js";
 import {normalizePlaceLead} from "../src/services/places/googlePlaces.js";
 
@@ -177,4 +177,37 @@ test("invalid browser response shape is reported as a navigation error",async()=
   assert.equal(out.websiteEnrichment.readablePages,0);
   assert.equal(out.websiteEnrichment.failed,1);
   assert.equal(out.websiteEnrichment.errorCounts["navigation:INVALID_JSON"],1);
+});
+
+test("candidate selection prefers distinct hosts and removes normalized duplicate URLs",()=>{
+  assert.deepEqual(selectWebsiteCandidates(["https://a.com/#one","https://a.com/#two","https://a.com/contact","https://www.a.com/","https://b.com/","https://c.com/","https://instagram.com/foo"]),["https://a.com/","https://b.com/","https://c.com/"]);
+  assert.deepEqual(selectWebsiteCandidates(["https://a.com/#one","https://a.com/contact","https://b.com/"],["https://a.com/"]),["https://b.com/","https://a.com/contact"]);
+});
+test("robots restrictions are inconclusive and not counted as technical failures",async()=>{
+  const blocked=Object.assign(new Error("restricted"),{code:1,stderr:"robots.txt denied access"});
+  const out=await enrichPlaceResults(result,{...options,read:async()=>{throw blocked}});
+  assert.equal(out.websiteEnrichment.restricted,1);
+  assert.equal(out.websiteEnrichment.failed,0);
+  assert.equal(out.websiteEnrichment.notVerified,0);
+  assert.equal(out.websiteEnrichment.status,"partial");
+  assert.equal(out.results[0].websiteEnrichment.status,"access_restricted");
+  assert.equal(out.results[0].site,lead.site);
+});
+test("technical errors remain failures when a different candidate is restricted",async()=>{
+  const out=await enrichPlaceResults(result,{...options,search:async()=>["https://a.com/",page.url],read:async url=>{
+    throw Object.assign(new Error("unavailable"),{code:1,stderr:url===page.url?"DNS resolution failed":"robots.txt denied access"});
+  }});
+  assert.equal(out.websiteEnrichment.failed,1);
+  assert.equal(out.websiteEnrichment.restricted,0);
+  assert.equal(out.websiteEnrichment.errorCounts["navigation:ROBOTS_RESTRICTED"],1);
+  assert.equal(out.websiteEnrichment.errorCounts["navigation:DNS_ERROR"],1);
+});
+test("a verified website takes precedence over a restricted candidate",async()=>{
+  const out=await enrichPlaceResults(result,{...options,search:async()=>["https://a.com/",page.url],read:async url=>{
+    if(url===page.url)return page;
+    throw Object.assign(new Error("restricted"),{code:1,stderr:"robots.txt denied access"});
+  }});
+  assert.equal(out.websiteEnrichment.verified,1);
+  assert.equal(out.websiteEnrichment.restricted,0);
+  assert.equal(out.websiteEnrichment.failed,0);
 });
