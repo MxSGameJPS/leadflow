@@ -1,13 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {candidateUrl,emailDomainCandidate,verifyWebsite,enrichPlaceResults} from "../src/services/places/websiteEnrichment.js";
+import {candidateUrl,emailDomainCandidate,verifyWebsite,enrichPlaceResults,websiteSearchProvider} from "../src/services/places/websiteEnrichment.js";
+import {extractExaResultUrls,searchExaWebsiteUrls} from "../src/services/places/exaWebsiteSearch.js";
 import {normalizePlaceLead} from "../src/services/places/googlePlaces.js";
 
 const filters={country:"BR",city:"Dois Irmãos",state:"RS",category:"Padaria"};
 const lead=normalizePlaceLead({externalId:"a",name:"Padaria Estrela",phone:"(51) 99999-8888",site:"https://instagram.com/padariaestrela",rating:4.8,reviews:120},filters);
 const page={url:"https://padariaestrela.com.br/",title:"Padaria Estrela | Início",text:"Dois Irmãos, RS — (51) 99999-8888"};
 const result={filters,results:[lead],count:1};
-const options={key:"test",search:async()=>[page.url],read:async()=>page};
+const options={provider:"brave",key:"test",search:async()=>[page.url],read:async()=>page};
 
 test("rejects non-web URLs, private literal addresses, and known directories or social networks",()=>{
   for(const url of ["file:///etc/passwd","http://127.0.0.1","http://[::1]","https://a.internal","https://facebook.com/foo","https://tripadvisor.com.br/foo","https://user:pass@example.com","https://example.com:8080"])assert.equal(candidateUrl(url),null,url);
@@ -63,4 +64,50 @@ test("business email candidate works without an external search key",async()=>{
 test("successful email domain verification does not consume search credits",async()=>{
   const out=await enrichPlaceResults({...result,results:[{...lead,email:"contato@padariaestrela.com.br"}]},{...options,search:async()=>assert.fail("must not query")});
   assert.equal(out.websiteEnrichment.verified,1);
+});
+
+test("provider selection is explicit for Exa and preserves existing Brave behavior",()=>{
+  assert.equal(websiteSearchProvider("auto","test"),"brave");
+  assert.equal(websiteSearchProvider("auto",""),"none");
+  assert.equal(websiteSearchProvider("exa",""),"exa");
+  assert.equal(websiteSearchProvider("none","test"),"none");
+});
+test("Exa parser supports structured results and MCP text blocks",()=>{
+  assert.deepEqual(extractExaResultUrls(JSON.stringify({results:[{url:page.url},{url:page.url}]})),[page.url]);
+  assert.deepEqual(extractExaResultUrls(JSON.stringify({content:[{type:"text",text:"Title: Padaria Estrela\nURL: "+page.url+"\nText: example"}]})),[page.url]);
+  assert.throws(()=>extractExaResultUrls(JSON.stringify({isError:true,content:[{type:"text",text:"Failure"}]})));
+  assert.deepEqual(extractExaResultUrls("Text: visit "+page.url),[]);
+});
+test("Exa adapter uses MCPorter with sanitized query and bounded result count",async()=>{
+  const urls=await searchExaWebsiteUrls({...lead,name:"Padaria & Estrela"},{run:async(command,args,opts)=>{
+    assert.equal(command,"mcporter");
+    assert.deepEqual(args,["call","exa.web_search_exa","query=Padaria Estrela Dois Irmãos RS site oficial","numResults=5","--output","raw"]);
+    assert.equal(opts.timeoutMs,15000);
+    return {stdout:JSON.stringify({results:[{url:page.url}]})};
+  }});
+  assert.deepEqual(urls,[page.url]);
+});
+test("Exa discovers a website without a corporate email or Brave key",async()=>{
+  const out=await enrichPlaceResults(result,{...options,provider:"exa",key:"",exaSearch:async()=>["https://instagram.com/foo","http://127.0.0.1",page.url],read:async url=>{assert.equal(url,page.url);return page;}});
+  assert.equal(out.results[0].site,page.url);
+  assert.equal(out.websiteEnrichment.searchProvider,"exa");
+  assert.equal(out.websiteEnrichment.searchRequests,1);
+  assert.equal(out.websiteEnrichment.verified,1);
+});
+test("Exa does not overwrite a lead with a mismatched website",async()=>{
+  const out=await enrichPlaceResults(result,{...options,provider:"exa",key:"",exaSearch:async()=>[page.url],read:async()=>({...page,title:"Outra empresa"})});
+  assert.equal(out.results[0].site,lead.site);
+  assert.equal(out.websiteEnrichment.verified,0);
+});
+test("Exa errors stop additional queries and preserve leads",async()=>{
+  const out=await enrichPlaceResults({...result,results:Array.from({length:5},(_,i)=>({...lead,placeId:String(i)}))},{...options,provider:"exa",key:"",exaSearch:async()=>{throw Error("unavailable")}});
+  assert.ok(out.websiteEnrichment.searchRequests<=2);
+  assert.equal(out.websiteEnrichment.verified,0);
+  assert.equal(out.websiteEnrichment.failed+out.websiteEnrichment.skipped,5);
+});
+test("Exa search budget is bounded per search",async()=>{
+  const out=await enrichPlaceResults({...result,results:Array.from({length:25},(_,i)=>({...lead,placeId:String(i)}))},{...options,provider:"exa",key:"",exaSearch:async()=>[page.url]});
+  assert.equal(out.websiteEnrichment.searchRequests,20);
+  assert.equal(out.websiteEnrichment.verified,20);
+  assert.equal(out.websiteEnrichment.skipped,5);
 });
