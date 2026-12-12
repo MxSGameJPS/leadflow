@@ -111,3 +111,10 @@ test("Exa search budget is bounded per search",async()=>{
   assert.equal(out.websiteEnrichment.verified,20);
   assert.equal(out.websiteEnrichment.skipped,5);
 });
+
+test("Exa errors in nested JSON cannot become candidate URLs",()=>{
+  const error={isError:true,content:[{type:"text",text:"URL: "+page.url}]};
+  assert.throws(()=>extractExaResultUrls(JSON.stringify(error)),/falha de pesquisa/);
+  assert.throws(()=>extractExaResultUrls(JSON.stringify({content:[{type:"text",text:JSON.stringify(error)}]})),/falha de pesquisa/);
+  assert.throws(()=>extractExaResultUrls(JSON.stringify({results:[{url:page.url}],error:"quota"})),/falha de pesquisa/);
+});
