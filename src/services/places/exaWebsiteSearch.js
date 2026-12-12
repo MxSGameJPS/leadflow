@@ -42,11 +42,11 @@ export function extractExaResultUrls(output) {
   return [...new Set(urls)].slice(0, 20);
 }
 
-export async function searchExaWebsiteUrls(lead, { run = runIntentCommand, signal } = {}) {
+export async function searchExaWebsiteUrls(lead, { run = runIntentCommand, signal, timeoutMs = 45000 } = {}) {
   signal?.throwIfAborted();
   const query = cleanIntentQuery([lead.name, lead.city, lead.location, "site oficial"].filter(Boolean).join(" "), 220);
   if (!query) return [];
-  const result = await run("mcporter", ["call", "exa.web_search_exa", "query=" + query, "numResults=5", "objective=" + WEBSITE_SEARCH_OBJECTIVE, "--output", "json"], { timeoutMs: 15000, env: { MCPORTER_OAUTH_NO_BROWSER: "1" } });
+  const result = await run("mcporter", ["call", "exa.web_search_exa", "query=" + query, "numResults=5", "objective=" + WEBSITE_SEARCH_OBJECTIVE, "--output", "json"], { timeoutMs: Math.max(1000, Math.min(45000, timeoutMs)), env: { MCPORTER_OAUTH_NO_BROWSER: "1" } });
   signal?.throwIfAborted();
   const urls = extractExaResultUrls(result.stdout);
   if (!urls.length) {
