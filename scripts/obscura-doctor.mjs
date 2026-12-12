@@ -31,7 +31,8 @@ if (!process.exitCode && process.argv.includes("--search")) {
       console.log("[Exa] Pesquisa real concluída: "+urls.length+" URLs candidatas.");
     } catch (error) {
       const code = typeof error?.code === "string" && /^[A-Z_0-9]+$/.test(error.code) ? " (" + error.code + ")" : "";
-      console.error("[Exa] Não foi possível consultar a pesquisa web"+code+". Confira MCPorter, configuração do servidor exa, conexão e limites do serviço.");
+      const detail = error?.code === "EXA_NO_URLS" ? "Resposta sem URLs reconhecíveis." : error?.code === "EXA_PROTOCOL_ERROR" ? "O servidor retornou um erro de protocolo." : error?.code === "COMMAND_TIMEOUT" ? "Tempo limite da consulta excedido." : error?.code === "COMMAND_NOT_FOUND" ? "MCPorter não encontrado." : "Falha de execução da consulta.";
+      console.error("[Exa] "+detail+code+" Confira MCPorter, configuração do servidor exa, conexão e limites do serviço.");
       process.exitCode=1;
     }
   }
