@@ -87,21 +87,38 @@ export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_A
   const pending = rows.map((lead,index)=>({lead,index})).filter(({lead})=>!lead.hasOwnSite);
   const searchProvider = websiteSearchProvider(provider,key);
   const webSearchConfigured = searchProvider !== "none";
-  const summary = {eligible:pending.length,verified:0,notVerified:0,failed:0,skipped:0,status:"completed",webSearchConfigured,searchProvider,searchRequests:0};
+  const summary = {eligible:pending.length,verified:0,notVerified:0,failed:0,skipped:0,status:"completed",webSearchConfigured,searchProvider,searchRequests:0,candidatePages:0,statusCounts:{},errorCounts:{}};
+  const safeErrors = new Set(["COMMAND_TIMEOUT","COMMAND_NOT_FOUND","COMMAND_EXIT","COMMAND_FAILED","COMMAND_UNSAFE_ARGUMENT","EXA_NO_URLS","EXA_PROTOCOL_ERROR","ENOENT","ETIMEDOUT","ABORT_ERR"]);
+  function recordError(error,stage) {
+    const code = safeErrors.has(error?.code) ? error.code : error instanceof SyntaxError ? "INVALID_JSON" : error?.killed ? "TIMEOUT" : "UNKNOWN";
+    const label = stage + ":" + code;
+    summary.errorCounts[label]=(summary.errorCounts[label] || 0)+1;
+    return code;
+  }
+  function finish(finalRows=rows) {
+    for (const row of finalRows) {
+      const status=row.websiteEnrichment?.status;
+      if (status) summary.statusCounts[status]=(summary.statusCounts[status] || 0)+1;
+    }
+    if (pending.length) console.info("[LeadFlow website enrichment]",JSON.stringify(summary));
+    return {...result,results:finalRows,websiteEnrichment:summary};
+  }
   let providerFailed = false;
   let exaSearchCount = 0;
   if (!enabled) {
     summary.status = "disabled";
     summary.skipped = pending.length;
-    return {...result,results:rows.map(lead=>lead.hasOwnSite?lead:{...lead,websiteEnrichment:{status:summary.status}}),websiteEnrichment:summary};
+    return finish(rows.map(lead=>lead.hasOwnSite?lead:{...lead,websiteEnrichment:{status:summary.status}}));
   }
   if (pending.some(({lead})=>lead.phone && lead.city && lead.name && (webSearchConfigured || emailDomainCandidate(lead.email)))) {
     try { await check(); }
-    catch {
+    catch (error) {
+      recordError(error,"browser_check");
       summary.status="browser_unavailable";summary.skipped=pending.length;
-      return {...result,results:rows.map(lead=>lead.hasOwnSite?lead:{...lead,websiteEnrichment:{status:summary.status}}),websiteEnrichment:summary};
+      return finish(rows.map(lead=>lead.hasOwnSite?lead:{...lead,websiteEnrichment:{status:summary.status}}));
     }
   }
+  const expiresAt = Date.now() + budgetMs;
   const deadline = AbortSignal.timeout(budgetMs);
   let cursor=0;
   async function worker() {
@@ -112,11 +129,12 @@ export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_A
       try {
         const domain=emailDomainCandidate(lead.email);
         if (!webSearchConfigured && !domain) {summary.skipped++;rows[index]={...lead,websiteEnrichment:{status:"search_not_configured"}};continue;}
-        let found=null, errors=0;
+        let found=null, errors=0, searchFailed=false, searchErrorCode=null;
         async function inspect(url) {
           if (deadline.aborted) return;
+          summary.candidatePages++;
           try { found=verifyWebsite(lead,await read(url,{signal:deadline}),result.filters?.country || "BR"); }
-          catch { errors++; }
+          catch (error) { errors++; recordError(error,"navigation"); }
         }
         if (domain) await inspect(domain);
         if (!found && webSearchConfigured && !deadline.aborted) {
@@ -130,12 +148,14 @@ export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_A
             summary.searchRequests++;
             if (searchProvider === "exa") {
               exaSearchCount++;
-              urls=await exaSearch(lead,{signal:deadline});
+              urls=await exaSearch(lead,{signal:deadline,timeoutMs:Math.max(1000,Math.min(45000,expiresAt-Date.now()))});
             } else {
               urls=await search(lead,{key,country:result.filters?.country || "BR",signal:AbortSignal.any([deadline,AbortSignal.timeout(10000)])});
             }
-          } catch {
+          } catch (error) {
             errors++;
+            searchFailed=true;
+            searchErrorCode=recordError(error,"search");
             if (searchProvider === "exa") providerFailed=true;
           }
           for (const url of [...new Set(urls)].map(candidateUrl).filter(url=>url && url!==domain).slice(0,3)) {
@@ -145,12 +165,13 @@ export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_A
         }
         if (found) {rows[index]=applyWebsite(lead,found,result.filters);summary.verified++;}
         else if (deadline.aborted) {summary.skipped++;rows[index]={...lead,websiteEnrichment:{status:"budget_exhausted"}};}
+        else if (searchFailed) {summary.failed++;rows[index]={...lead,websiteEnrichment:{status:"search_error",errorCode:searchErrorCode}};}
         else if (errors) {summary.failed++;rows[index]={...lead,websiteEnrichment:{status:"verification_error"}};}
         else {summary.notVerified++;rows[index]={...lead,websiteEnrichment:{status:webSearchConfigured?"not_verified":"domain_not_verified"}};}
-      } catch {summary.failed++;rows[index]={...lead,websiteEnrichment:{status:"search_error"}};}
+      } catch (error) {summary.failed++;rows[index]={...lead,websiteEnrichment:{status:"search_error",errorCode:recordError(error,"enrichment")}};}
     }
   }
   await Promise.all(Array.from({length:Math.min(2,pending.length)},worker));
   if (summary.failed || summary.skipped) summary.status="partial";
-  return {...result,results:rows,websiteEnrichment:summary};
+  return finish();
 }
