@@ -6,7 +6,7 @@ function providerName() {
   return String(process.env.LEADFLOW_PLACES_PROVIDER || "scraper").trim().toLowerCase();
 }
 
-async function searchBasePlaces(input, options = {}) {
+export async function searchBasePlaces(input, options = {}) {
   const provider = providerName();
 
   if (["scraper", "google_maps_scraper", "maps"].includes(provider)) {
