@@ -1,0 +1,43 @@
+import { runIntentCommand } from "../intent/commandRunner.js";
+import { cleanIntentQuery } from "../intent/intentQueries.js";
+
+export function extractExaResultUrls(output) {
+  const urls = [];
+  const collect = (value, depth = 0) => {
+    if (depth > 6 || urls.length >= 20 || value == null) return;
+    if (typeof value === "string") {
+      try { collect(JSON.parse(value), depth + 1); return; } catch {}
+      for (const match of value.matchAll(/^\s*(?:URL|Url|url)\s*:\s*(https?:\/\/[^\s<>]+)\s*$/gm)) {
+        urls.push(match[1]);
+        if (urls.length >= 20) break;
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value.slice(0, 20)) collect(item, depth + 1);
+      return;
+    }
+    if (typeof value !== "object") return;
+    if (value.isError || value.issue || value.error) throw new Error("Exa retornou uma falha de pesquisa.");
+    if (typeof value.url === "string") urls.push(value.url);
+    for (const key of ["results", "content", "structuredContent", "result", "data"]) {
+      if (value[key] != null) collect(value[key], depth + 1);
+    }
+    if (value.type === "text" && typeof value.text === "string") collect(value.text, depth + 1);
+  };
+  collect(String(output || "").slice(0, 2_000_000));
+  return [...new Set(urls)].slice(0, 20);
+}
+
+export async function searchExaWebsiteUrls(lead, { run = runIntentCommand, signal } = {}) {
+  signal?.throwIfAborted();
+  const query = cleanIntentQuery([lead.name, lead.city, lead.location, "site oficial"].filter(Boolean).join(" "), 220);
+  if (!query) return [];
+  const result = await run("mcporter", ["call", "exa.web_search_exa", "query=" + query, "numResults=5", "--output", "raw"], { timeoutMs: 15000, env: { MCPORTER_OAUTH_NO_BROWSER: "1" } });
+  signal?.throwIfAborted();
+  const urls = extractExaResultUrls(result.stdout);
+  if (!urls.length) {
+    throw new Error("Exa não retornou URLs no formato esperado.");
+  }
+  return urls;
+}
