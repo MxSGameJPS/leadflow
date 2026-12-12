@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { isIP } from "node:net";
+import { searchExaWebsiteUrls } from "./exaWebsiteSearch.js";
 import { classifyWebsite, normalizePlaceLead, normalizePhoneDigits } from "./googlePlaces.js";
 
 const exec = promisify(execFile);
@@ -73,16 +74,28 @@ export function applyWebsite(lead, finding, filters) {
   return {...lead,...normalized,instagram:lead.instagram || normalized.instagram,websiteEnrichment:{status:"verified",...finding}};
 }
 
-export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_API_KEY,enabled=process.env.LEADFLOW_OBSCURA_ENABLED !== "false",search=findCandidates,read=readWithObscura,check=read===readWithObscura?checkObscura:async()=>{},budgetMs=180000}={}) {
+export function websiteSearchProvider(value = process.env.LEADFLOW_WEBSITE_SEARCH_PROVIDER, key = process.env.BRAVE_SEARCH_API_KEY) {
+  const provider = String(value || "auto").trim().toLowerCase();
+  if (provider === "exa") return "exa";
+  if (provider === "none") return "none";
+  if (provider === "brave" || provider === "auto") return String(key || "").trim() ? "brave" : "none";
+  return "none";
+}
+
+export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_API_KEY,provider=websiteSearchProvider(undefined,key),exaSearch=searchExaWebsiteUrls,enabled=process.env.LEADFLOW_OBSCURA_ENABLED !== "false",search=findCandidates,read=readWithObscura,check=read===readWithObscura?checkObscura:async()=>{},budgetMs=180000}={}) {
   const rows = [...result.results];
   const pending = rows.map((lead,index)=>({lead,index})).filter(({lead})=>!lead.hasOwnSite);
-  const summary = {eligible:pending.length,verified:0,notVerified:0,failed:0,skipped:0,status:"completed",webSearchConfigured:Boolean(key)};
+  const searchProvider = websiteSearchProvider(provider,key);
+  const webSearchConfigured = searchProvider !== "none";
+  const summary = {eligible:pending.length,verified:0,notVerified:0,failed:0,skipped:0,status:"completed",webSearchConfigured,searchProvider,searchRequests:0};
+  let providerFailed = false;
+  let exaSearchCount = 0;
   if (!enabled) {
     summary.status = "disabled";
     summary.skipped = pending.length;
     return {...result,results:rows.map(lead=>lead.hasOwnSite?lead:{...lead,websiteEnrichment:{status:summary.status}}),websiteEnrichment:summary};
   }
-  if (pending.some(({lead})=>lead.phone && lead.city && lead.name && (key || emailDomainCandidate(lead.email)))) {
+  if (pending.some(({lead})=>lead.phone && lead.city && lead.name && (webSearchConfigured || emailDomainCandidate(lead.email)))) {
     try { await check(); }
     catch {
       summary.status="browser_unavailable";summary.skipped=pending.length;
@@ -98,7 +111,7 @@ export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_A
       if (!lead.phone || !lead.city || !lead.name) {summary.skipped++;rows[index]={...lead,websiteEnrichment:{status:"insufficient_identity"}};continue;}
       try {
         const domain=emailDomainCandidate(lead.email);
-        if (!key && !domain) {summary.skipped++;rows[index]={...lead,websiteEnrichment:{status:"search_not_configured"}};continue;}
+        if (!webSearchConfigured && !domain) {summary.skipped++;rows[index]={...lead,websiteEnrichment:{status:"search_not_configured"}};continue;}
         let found=null, errors=0;
         async function inspect(url) {
           if (deadline.aborted) return;
@@ -106,11 +119,26 @@ export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_A
           catch { errors++; }
         }
         if (domain) await inspect(domain);
-        if (!found && key && !deadline.aborted) {
+        if (!found && webSearchConfigured && !deadline.aborted) {
           let urls=[];
-          try { urls=await search(lead,{key,country:result.filters?.country || "BR",signal:AbortSignal.any([deadline,AbortSignal.timeout(10000)])}); }
-          catch { errors++; }
-          for (const url of [...new Set(urls)].filter(url=>url!==domain).slice(0,3)) {
+          if (searchProvider === "exa" && (providerFailed || exaSearchCount >= 20)) {
+            summary.skipped++;
+            rows[index]={...lead,websiteEnrichment:{status:providerFailed?"search_provider_unavailable":"search_budget_exhausted"}};
+            continue;
+          }
+          try {
+            summary.searchRequests++;
+            if (searchProvider === "exa") {
+              exaSearchCount++;
+              urls=await exaSearch(lead,{signal:deadline});
+            } else {
+              urls=await search(lead,{key,country:result.filters?.country || "BR",signal:AbortSignal.any([deadline,AbortSignal.timeout(10000)])});
+            }
+          } catch {
+            errors++;
+            if (searchProvider === "exa") providerFailed=true;
+          }
+          for (const url of [...new Set(urls)].map(candidateUrl).filter(url=>url && url!==domain).slice(0,3)) {
             await inspect(url);
             if (found || deadline.aborted) break;
           }
@@ -118,7 +146,7 @@ export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_A
         if (found) {rows[index]=applyWebsite(lead,found,result.filters);summary.verified++;}
         else if (deadline.aborted) {summary.skipped++;rows[index]={...lead,websiteEnrichment:{status:"budget_exhausted"}};}
         else if (errors) {summary.failed++;rows[index]={...lead,websiteEnrichment:{status:"verification_error"}};}
-        else {summary.notVerified++;rows[index]={...lead,websiteEnrichment:{status:key?"not_verified":"domain_not_verified"}};}
+        else {summary.notVerified++;rows[index]={...lead,websiteEnrichment:{status:webSearchConfigured?"not_verified":"domain_not_verified"}};}
       } catch {summary.failed++;rows[index]={...lead,websiteEnrichment:{status:"search_error"}};}
     }
   }
