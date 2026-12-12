@@ -204,7 +204,7 @@ export default function LeadList({ initialLeads = [] }) {
       const labels = {search_error:"falha na pesquisa",verification_error:"falha na navegação",search_provider_unavailable:"provedor suspenso no lote",insufficient_identity:"dados insuficientes",budget_exhausted:"tempo do lote esgotado",search_budget_exhausted:"limite de consultas",search_not_configured:"pesquisa não configurada",browser_unavailable:"Obscura indisponível"};
       const reasons = Object.entries(enrichment?.statusCounts || {}).filter(([key])=>labels[key]).map(([key,count])=>count+" "+labels[key]).join(", ");
       const codes = Object.entries(enrichment?.errorCounts || {}).map(([key,count])=>key+" ("+count+")").join(", ");
-      const diagnostics = enrichment?.eligible ? ` Consultas: ${enrichment.searchRequests ?? 0}; páginas visitadas: ${enrichment.candidatePages ?? 0}.${reasons ? " Motivos: "+reasons+"." : ""}${codes ? " Diagnóstico: "+codes+"." : ""}` : "";
+      const diagnostics = enrichment?.eligible ? ` Consultas: ${enrichment.searchRequests ?? 0}; tentativas de navegação: ${enrichment.candidatePages ?? 0}; páginas lidas: ${enrichment.readablePages ?? 0}.${reasons ? " Motivos: "+reasons+"." : ""}${codes ? " Diagnóstico: "+codes+"." : ""}` : "";
       setPlacesNotice(`${result.count} estabelecimentos encontrados para “${result.query}”.${detail}${diagnostics}`);
     } catch (error) {
       setPlacesNotice("Erro na busca: " + error.message + (places.length ? " Os resultados anteriores foram preservados." : ""));
