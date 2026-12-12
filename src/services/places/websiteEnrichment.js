@@ -20,6 +20,21 @@ export function candidateUrl(value) {
   } catch { return null; }
 }
 
+export function selectWebsiteCandidates(urls, alreadyVisited = [], limit = 3) {
+  const visited = new Set(alreadyVisited.map(candidateUrl).filter(Boolean));
+  const hosts = new Set([...visited].map(url => new URL(url).hostname.replace(/^www\./i, "")));
+  const first = [], remaining = [];
+  for (const value of urls) {
+    const url = candidateUrl(value);
+    if (!url || visited.has(url)) continue;
+    visited.add(url);
+    const host = new URL(url).hostname.replace(/^www\./i, "");
+    if (hosts.has(host)) remaining.push(url);
+    else { hosts.add(host); first.push(url); }
+  }
+  return [...first, ...remaining].slice(0, limit);
+}
+
 const publicMail = new Set(["gmail.com","googlemail.com","hotmail.com","hotmail.com.br","outlook.com","outlook.com.br","live.com","live.com.br","msn.com","yahoo.com","yahoo.com.br","icloud.com","me.com","aol.com","proton.me","protonmail.com","uol.com.br","bol.com.br","terra.com.br","ig.com.br","globo.com","zipmail.com.br","r7.com","outlook.pt","sapo.pt"]);
 
 export function emailDomainCandidate(email) {
@@ -49,7 +64,7 @@ export async function findCandidates(lead, {key,fetchImpl=fetch,country="BR",sig
   const response = await fetchImpl(url,{headers:{"X-Subscription-Token":key,Accept:"application/json"},signal:signal || AbortSignal.timeout(10000),cache:"no-store"});
   if (!response.ok) throw new Error("Busca web HTTP "+response.status);
   const data = await response.json();
-  return [...new Set((data.web?.results || []).map(item=>candidateUrl(item.url)).filter(Boolean))].slice(0,3);
+  return [...new Set((data.web?.results || []).map(item=>candidateUrl(item.url)).filter(Boolean))].slice(0,5);
 }
 
 const extract = '({url:location.href,title:document.title,text:(document.body?.innerText||"").slice(0,50000),phones:Array.from(document.querySelectorAll("a[href^=tel]")).slice(0,30).map(a=>a.getAttribute("href"))})';
@@ -108,7 +123,7 @@ export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_A
   const pending = rows.map((lead,index)=>({lead,index})).filter(({lead})=>!lead.hasOwnSite);
   const searchProvider = websiteSearchProvider(provider,key);
   const webSearchConfigured = searchProvider !== "none";
-  const summary = {eligible:pending.length,verified:0,notVerified:0,failed:0,skipped:0,status:"completed",webSearchConfigured,searchProvider,searchRequests:0,candidatePages:0,readablePages:0,statusCounts:{},errorCounts:{}};
+  const summary = {eligible:pending.length,verified:0,notVerified:0,failed:0,skipped:0,restricted:0,status:"completed",webSearchConfigured,searchProvider,searchRequests:0,candidatePages:0,readablePages:0,statusCounts:{},errorCounts:{}};
   function recordError(error,stage) {
     const code = classifyEnrichmentError(error,stage);
     const label = stage + ":" + code;
@@ -149,7 +164,7 @@ export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_A
       try {
         const domain=emailDomainCandidate(lead.email);
         if (!webSearchConfigured && !domain) {summary.skipped++;rows[index]={...lead,websiteEnrichment:{status:"search_not_configured"}};continue;}
-        let found=null, errors=0, searchFailed=false, searchErrorCode=null;
+        let found=null, errors=0, restrictedPages=0, searchFailed=false, searchErrorCode=null;
         async function inspect(url) {
           if (deadline.aborted) return;
           summary.candidatePages++;
@@ -159,7 +174,10 @@ export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_A
             summary.readablePages++;
             found=verifyWebsite(lead,page,result.filters?.country || "BR");
           }
-          catch (error) { errors++; recordError(error,"navigation"); }
+          catch (error) {
+            if (recordError(error,"navigation") === "ROBOTS_RESTRICTED") restrictedPages++;
+            else errors++;
+          }
         }
         if (domain) await inspect(domain);
         if (!found && webSearchConfigured && !deadline.aborted) {
@@ -183,7 +201,7 @@ export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_A
             searchErrorCode=recordError(error,"search");
             if (searchProvider === "exa") providerFailed=true;
           }
-          for (const url of [...new Set(urls)].map(candidateUrl).filter(url=>url && url!==domain).slice(0,3)) {
+          for (const url of selectWebsiteCandidates(urls, domain ? [domain] : [])) {
             await inspect(url);
             if (found || deadline.aborted) break;
           }
@@ -192,11 +210,12 @@ export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_A
         else if (deadline.aborted) {summary.skipped++;rows[index]={...lead,websiteEnrichment:{status:"budget_exhausted"}};}
         else if (searchFailed) {summary.failed++;rows[index]={...lead,websiteEnrichment:{status:"search_error",errorCode:searchErrorCode}};}
         else if (errors) {summary.failed++;rows[index]={...lead,websiteEnrichment:{status:"verification_error"}};}
+        else if (restrictedPages) {summary.restricted++;rows[index]={...lead,websiteEnrichment:{status:"access_restricted"}};}
         else {summary.notVerified++;rows[index]={...lead,websiteEnrichment:{status:webSearchConfigured?"not_verified":"domain_not_verified"}};}
       } catch (error) {summary.failed++;rows[index]={...lead,websiteEnrichment:{status:"search_error",errorCode:recordError(error,"enrichment")}};}
     }
   }
   await Promise.all(Array.from({length:Math.min(2,pending.length)},worker));
-  if (summary.failed || summary.skipped) summary.status="partial";
+  if (summary.failed || summary.skipped || summary.restricted) summary.status="partial";
   return finish();
 }
