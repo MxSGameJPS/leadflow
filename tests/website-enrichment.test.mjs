@@ -82,7 +82,7 @@ test("Exa adapter uses MCPorter with sanitized query and bounded result count",a
   const urls=await searchExaWebsiteUrls({...lead,name:"Padaria & Estrela"},{run:async(command,args,opts)=>{
     assert.equal(command,"mcporter");
     assert.deepEqual(args,["call","exa.web_search_exa","query=Padaria Estrela Dois Irmãos RS site oficial","numResults=5","objective="+WEBSITE_SEARCH_OBJECTIVE,"--output","json"]);
-    assert.equal(opts.timeoutMs,15000);
+    assert.equal(opts.timeoutMs,45000);
     return {stdout:JSON.stringify({results:[{url:page.url}]})};
   }});
   assert.deepEqual(urls,[page.url]);
@@ -133,4 +133,18 @@ test("Exa JSON output preserves multiline search results without treating embedd
   for(const url of expected) assert.equal(candidateUrl(url),null);
   const urls=await searchExaWebsiteUrls(lead,{run:async(_command,args)=>{assert.deepEqual(args.slice(-2),["--output","json"]);return {stdout:JSON.stringify(output)};}});
   assert.deepEqual(urls,expected);
+});
+
+test("enrichment diagnostics distinguish search failures from navigation failures and skipped leads",async()=>{
+  const unavailable=Object.assign(new Error("private diagnostic"),{code:"COMMAND_TIMEOUT"});
+  const out=await enrichPlaceResults({...result,results:[lead,{...lead,phone:null}]},{...options,provider:"exa",key:"",exaSearch:async()=>{throw unavailable}});
+  assert.equal(out.websiteEnrichment.statusCounts.search_error,1);
+  assert.equal(out.websiteEnrichment.statusCounts.insufficient_identity,1);
+  assert.equal(out.websiteEnrichment.errorCounts["search:COMMAND_TIMEOUT"],1);
+  assert.equal(out.websiteEnrichment.candidatePages,0);
+  assert.ok(!JSON.stringify(out.websiteEnrichment).includes("private diagnostic"));
+  const nav=await enrichPlaceResults(result,{...options,read:async()=>{throw Object.assign(new Error("private diagnostic"),{code:"ENOENT"})}});
+  assert.equal(nav.websiteEnrichment.statusCounts.verification_error,1);
+  assert.equal(nav.websiteEnrichment.errorCounts["navigation:ENOENT"],1);
+  assert.equal(nav.websiteEnrichment.candidatePages,1);
 });
