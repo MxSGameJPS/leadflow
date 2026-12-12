@@ -1,5 +1,7 @@
 import nextEnv from "@next/env";
-import { readWithObscura } from "../src/services/places/websiteEnrichment.js";
+import { readWithObscura, websiteSearchProvider } from "../src/services/places/websiteEnrichment.js";
+
+import { searchExaWebsiteUrls } from "../src/services/places/exaWebsiteSearch.js";
 
 nextEnv.loadEnvConfig(process.cwd(),true);
 try {
@@ -8,7 +10,8 @@ try {
     throw new Error("Resposta do Obscura incompatível com o formato de extração esperado.");
   }
   console.log("[Obscura] Navegação e extração JSON verificadas.");
-  console.log("[LeadFlow] Pesquisa web externa: "+(process.env.BRAVE_SEARCH_API_KEY?.trim()?"configurada (chave não testada; nenhum crédito consumido)":"não configurada; apenas domínios empresariais disponíveis"));
+  const provider = websiteSearchProvider();
+  console.log("[LeadFlow] Pesquisa web externa: "+(provider === "none" ? "não configurada; apenas domínios empresariais disponíveis" : provider + " configurado (conexão ainda não validada)"));
   console.log("[LeadFlow] Enriquecimento: "+(process.env.LEADFLOW_OBSCURA_ENABLED==="false"?"desativado":"ativado"));
 } catch (error) {
   const code = typeof error?.code === "string" && /^[A-Z_0-9]+$/.test(error.code) ? error.code : "";
@@ -16,4 +19,20 @@ try {
   console.error("[Obscura] " + detail);
   console.error("[Obscura] Confira obscura --version, OBSCURA_BIN e acesso a example.com.");
   process.exitCode=1;
+}
+
+if (!process.exitCode && process.argv.includes("--search")) {
+  if (websiteSearchProvider() !== "exa") {
+    console.error("[Exa] Configure LEADFLOW_WEBSITE_SEARCH_PROVIDER=exa antes de testar.");
+    process.exitCode = 1;
+  } else {
+    try {
+      const urls = await searchExaWebsiteUrls({name:"Example Domain",city:"",location:""});
+      console.log("[Exa] Pesquisa real concluída: "+urls.length+" URLs candidatas.");
+    } catch (error) {
+      const code = typeof error?.code === "string" && /^[A-Z_0-9]+$/.test(error.code) ? " (" + error.code + ")" : "";
+      console.error("[Exa] Não foi possível consultar a pesquisa web"+code+". Confira MCPorter, configuração do servidor exa, conexão e limites do serviço.");
+      process.exitCode=1;
+    }
+  }
 }
