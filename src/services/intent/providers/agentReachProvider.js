@@ -74,6 +74,7 @@ async function searchExa(query, limit) {
     "exa.web_search_exa",
     `query=${query}`,
     `numResults=${limit}`,
+    "objective=Find original public pages containing relevant explicit commercial intent or freelance requests. Prioritize direct source pages and exclude unrelated tutorials and duplicates.",
   ], { timeoutMs: 45_000 });
   return result.stdout;
 }
