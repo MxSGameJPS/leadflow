@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {candidateUrl,emailDomainCandidate,verifyWebsite,enrichPlaceResults,websiteSearchProvider} from "../src/services/places/websiteEnrichment.js";
+import {candidateUrl,emailDomainCandidate,verifyWebsite,enrichPlaceResults,websiteSearchProvider,classifyEnrichmentError} from "../src/services/places/websiteEnrichment.js";
 import {extractExaResultUrls,searchExaWebsiteUrls,WEBSITE_SEARCH_OBJECTIVE} from "../src/services/places/exaWebsiteSearch.js";
 import {normalizePlaceLead} from "../src/services/places/googlePlaces.js";
 
@@ -147,4 +147,34 @@ test("enrichment diagnostics distinguish search failures from navigation failure
   assert.equal(nav.websiteEnrichment.statusCounts.verification_error,1);
   assert.equal(nav.websiteEnrichment.errorCounts["navigation:ENOENT"],1);
   assert.equal(nav.websiteEnrichment.candidatePages,1);
+});
+
+test("browser error classification preserves exit codes without leaking subprocess details",()=>{
+  assert.equal(classifyEnrichmentError({code:1,stderr:"private path"},"navigation"),"BROWSER_EXIT_1");
+  assert.equal(classifyEnrichmentError({code:1,stderr:"robots.txt denied access"},"navigation"),"ROBOTS_RESTRICTED");
+  assert.equal(classifyEnrichmentError({code:1,stderr:"HTTP status 403"},"navigation"),"HTTP_403");
+  assert.equal(classifyEnrichmentError({code:1,stderr:"TLS handshake failed"},"navigation"),"TLS_ERROR");
+  assert.equal(classifyEnrichmentError({code:1,stderr:"failed to resolve host"},"navigation"),"DNS_ERROR");
+  assert.equal(classifyEnrichmentError({code:1,stderr:"navigation timed out"},"navigation"),"TIMEOUT");
+  assert.equal(classifyEnrichmentError({killed:true,signal:"SIGTERM"},"navigation"),"TIMEOUT");
+  assert.equal(classifyEnrichmentError({name:"AbortError",code:"ABORT_ERR",killed:true},"navigation"),"ABORT_ERR");
+  assert.equal(classifyEnrichmentError(new SyntaxError("private response"),"navigation"),"INVALID_JSON");
+  assert.equal(classifyEnrichmentError({code:"SECRET_CONTENT",stderr:"private"},"navigation"),"UNKNOWN");
+});
+test("navigation diagnostics count successful reads separately from attempted visits",async()=>{
+  const out=await enrichPlaceResults(result,{...options,search:async()=>["https://failed.example.com",page.url],read:async url=>{
+    if(url!==page.url) throw Object.assign(new Error("private"),{code:1,stderr:"HTTP 403"});
+    return page;
+  }});
+  assert.equal(out.websiteEnrichment.candidatePages,2);
+  assert.equal(out.websiteEnrichment.readablePages,1);
+  assert.equal(out.websiteEnrichment.errorCounts["navigation:HTTP_403"],1);
+  assert.equal(out.websiteEnrichment.verified,1);
+  assert.equal(out.websiteEnrichment.failed,0);
+});
+test("invalid browser response shape is reported as a navigation error",async()=>{
+  const out=await enrichPlaceResults(result,{...options,read:async()=>({unexpected:true})});
+  assert.equal(out.websiteEnrichment.readablePages,0);
+  assert.equal(out.websiteEnrichment.failed,1);
+  assert.equal(out.websiteEnrichment.errorCounts["navigation:INVALID_JSON"],1);
 });
