@@ -81,7 +81,7 @@ test("Exa parser supports structured results and MCP text blocks",()=>{
 test("Exa adapter uses MCPorter with sanitized query and bounded result count",async()=>{
   const urls=await searchExaWebsiteUrls({...lead,name:"Padaria & Estrela"},{run:async(command,args,opts)=>{
     assert.equal(command,"mcporter");
-    assert.deepEqual(args,["call","exa.web_search_exa","query=Padaria Estrela Dois Irmãos RS site oficial","numResults=5","objective="+WEBSITE_SEARCH_OBJECTIVE,"--output","raw"]);
+    assert.deepEqual(args,["call","exa.web_search_exa","query=Padaria Estrela Dois Irmãos RS site oficial","numResults=5","objective="+WEBSITE_SEARCH_OBJECTIVE,"--output","json"]);
     assert.equal(opts.timeoutMs,15000);
     return {stdout:JSON.stringify({results:[{url:page.url}]})};
   }});
@@ -122,4 +122,15 @@ test("Exa errors in nested JSON cannot become candidate URLs",()=>{
 test("Exa search distinguishes protocol errors and missing candidate URLs",async()=>{
   await assert.rejects(searchExaWebsiteUrls(lead,{run:async()=>({stdout:JSON.stringify({isError:true})})}),{code:"EXA_PROTOCOL_ERROR"});
   await assert.rejects(searchExaWebsiteUrls(lead,{run:async()=>({stdout:JSON.stringify({results:[]})})}),{code:"EXA_NO_URLS"});
+});
+
+test("Exa JSON output preserves multiline search results without treating embedded references as results",async()=>{
+  const output={content:[{type:"text",text:["Title: example.com (Q306656)","URL: https://www.wikidata.org/wiki/Q306656","Highlights:","https://www.iana.org/domains/reserved","official website","https://example.com","","---","","Title: Example.com","URL: https://en.wikipedia.org/wiki/Example.com","Highlights:","...","","---","","Title: Example.com","URL: https://r.jina.ai/https:/example.com","Highlights:","URL Source: https://example.com/"].join("\n"),_meta:{searchTime:87.4}}]};
+  const expected=["https://www.wikidata.org/wiki/Q306656","https://en.wikipedia.org/wiki/Example.com","https://r.jina.ai/https:/example.com"];
+  assert.deepEqual(extractExaResultUrls(JSON.stringify(output)),expected);
+  assert.deepEqual(extractExaResultUrls(output.content[0].text),expected);
+  assert.deepEqual(extractExaResultUrls(JSON.stringify(output.content[0].text)),expected);
+  for(const url of expected) assert.equal(candidateUrl(url),null);
+  const urls=await searchExaWebsiteUrls(lead,{run:async(_command,args)=>{assert.deepEqual(args.slice(-2),["--output","json"]);return {stdout:JSON.stringify(output)};}});
+  assert.deepEqual(urls,expected);
 });
