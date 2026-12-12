@@ -1,6 +1,8 @@
 import { runIntentCommand } from "../intent/commandRunner.js";
 import { cleanIntentQuery } from "../intent/intentQueries.js";
 
+export const WEBSITE_SEARCH_OBJECTIVE = "Find official business websites matching the business name and locality. Prioritize first-party websites and contact pages. Exclude social networks, directories and unrelated companies. Return the original source URLs.";
+
 export function extractExaResultUrls(output) {
   const urls = [];
   const collect = (value, depth = 0) => {
@@ -29,7 +31,7 @@ export function extractExaResultUrls(output) {
       return;
     }
     if (typeof value !== "object") return;
-    if (value.isError || value.issue || value.error) throw new Error("Exa retornou uma falha de pesquisa.");
+    if (value.isError || value.issue || value.error) throw Object.assign(new Error("Exa retornou uma falha de pesquisa."), { code: "EXA_PROTOCOL_ERROR" });
     if (typeof value.url === "string") urls.push(value.url);
     for (const key of ["results", "content", "structuredContent", "result", "data"]) {
       if (value[key] != null) collect(value[key], depth + 1);
@@ -44,11 +46,11 @@ export async function searchExaWebsiteUrls(lead, { run = runIntentCommand, signa
   signal?.throwIfAborted();
   const query = cleanIntentQuery([lead.name, lead.city, lead.location, "site oficial"].filter(Boolean).join(" "), 220);
   if (!query) return [];
-  const result = await run("mcporter", ["call", "exa.web_search_exa", "query=" + query, "numResults=5", "--output", "raw"], { timeoutMs: 15000, env: { MCPORTER_OAUTH_NO_BROWSER: "1" } });
+  const result = await run("mcporter", ["call", "exa.web_search_exa", "query=" + query, "numResults=5", "objective=" + WEBSITE_SEARCH_OBJECTIVE, "--output", "raw"], { timeoutMs: 15000, env: { MCPORTER_OAUTH_NO_BROWSER: "1" } });
   signal?.throwIfAborted();
   const urls = extractExaResultUrls(result.stdout);
   if (!urls.length) {
-    throw new Error("Exa não retornou URLs no formato esperado.");
+    throw Object.assign(new Error("Exa não retornou URLs no formato esperado."), { code: "EXA_NO_URLS" });
   }
   return urls;
 }
