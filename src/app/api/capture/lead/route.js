@@ -1,4 +1,5 @@
-import {yearEndWindow,YEAR_END_VARIANT} from "../../../../services/capture/yearEndCampaign.js";
+import {getActivePromotion} from "../../../../services/capture/promotionStore.js";
+import {buildPromotionMessage,isPromotionVariant} from "../../../../services/capture/promotionPolicy.js";
 import {hasOtherSessionData} from "../../../../services/whatsapp/sessionContinuity.js";
 import {commercialAccountId} from "../../../../services/whatsapp/accountIdentity.js";
 import {NextResponse} from "next/server";
@@ -19,7 +20,9 @@ export async function GET(request){
  const leadId=new URL(request.url).searchParams.get("leadId");
  if(!leadId)return invalid("Lead obrigatório.");
  const approval=await prisma.captureApproval.findUnique({where:{leadId}});
- return NextResponse.json({approval,campaignActive:captureCampaignActive()});
+ const promotion=getActivePromotion();
+ const lead=promotion?await getLead(leadId):null;
+ return NextResponse.json({approval,campaignActive:captureCampaignActive(),promotion,promotionMessage:lead?buildPromotionMessage(lead,promotion):null});
 }
 export async function POST(request){
  if(process.env.NODE_ENV==="production")return NextResponse.json({error:"Somente ambiente local."},{status:403});
@@ -50,8 +53,10 @@ export async function POST(request){
    const message=String(messageText||"").trim();
    if(message.length<20||message.length>2000)return invalid("Mensagem deve ter entre 20 e 2.000 caracteres.");
    if(existing&&existing.status!=="draft"&&existing.status!=="rejected")return NextResponse.json({error:"Esta autorização já foi registrada."},{status:409});
-   if(approachVariant===YEAR_END_VARIANT&&!yearEndWindow())return invalid("Promoção fora da vigência. Gere uma nova abordagem.");
-   const variant=yearEndWindow()?YEAR_END_VARIANT:CAPTURE_APPROACHES.some(v=>v.id===approachVariant)?approachVariant:captureApproachForLead(lead);
+   const promotion=getActivePromotion();
+   if(isPromotionVariant(approachVariant)&&approachVariant!==promotion?.id)return invalid("Promoção fora da vigência. Gere uma nova abordagem.");
+   if(promotion&&message!==buildPromotionMessage(lead,promotion))return invalid("A promoção vigente foi alterada ou o texto não corresponde à oferta. Consulte a situação e gere uma nova abordagem.");
+   const variant=promotion?.id||(CAPTURE_APPROACHES.some(v=>v.id===approachVariant)?approachVariant:captureApproachForLead(lead));
    // Preserve source phone; explicit approval authorizes this validated destination for first contact.
    if(phone!==normalizeWhatsapp(lead.whatsapp))await updateLead(leadId,{whatsapp:phone});
    const approval=await prisma.captureApproval.upsert({where:{leadId},create:{leadId,sessionId,chatId,status:"approved",messageText:message,approachVariant:variant,approvedAt:new Date()},update:{status:"approved",messageText:message,approachVariant:variant,approvedAt:new Date(),sessionId,chatId}});

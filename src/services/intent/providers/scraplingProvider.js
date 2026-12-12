@@ -1,5 +1,5 @@
 import path from "node:path";
-import os from "node:os";
+import { runtimeHomeDirectory } from "../runtimeDirectories.js";
 import { access } from "node:fs/promises";
 import { runIntentCommand } from "../commandRunner.js";
 
@@ -10,7 +10,7 @@ async function candidates() {
   const explicit = String(process.env.LEADFLOW_PYTHON || "").trim();
   const items = [];
   if (explicit) items.push({ command: explicit, prefix: [] });
-  const home = os.homedir();
+  const home = runtimeHomeDirectory();
   const localPaths = process.platform === "win32"
     ? [
         path.join(home, ".leadflow-intent-venv", "Scripts", "python.exe"),

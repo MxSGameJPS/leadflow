@@ -1,11 +1,12 @@
 import { searchGoogleMapsScraper } from "./googleMapsScraper.js";
 import { searchGooglePlaces } from "./googlePlaces.js";
+import { enrichPlaceResults } from "./websiteEnrichment.js";
 
 function providerName() {
   return String(process.env.LEADFLOW_PLACES_PROVIDER || "scraper").trim().toLowerCase();
 }
 
-export async function searchPlaces(input, options = {}) {
+export async function searchBasePlaces(input, options = {}) {
   const provider = providerName();
 
   if (["scraper", "google_maps_scraper", "maps"].includes(provider)) {
@@ -30,4 +31,9 @@ export async function searchPlaces(input, options = {}) {
   }
 
   throw new Error("LEADFLOW_PLACES_PROVIDER inválido: " + provider + ". Use scraper, google_places ou auto.");
+}
+
+export async function searchPlaces(input, options = {}) {
+  const result = await searchBasePlaces(input, options);
+  return enrichPlaceResults(result, options.websiteEnrichment);
 }

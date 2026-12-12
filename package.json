@@ -39,15 +39,16 @@
     "test:integration": "node tests/integration.test.mjs",
     "test:site-variants": "node tests/site-variants.test.mjs",
     "test:crm": "node tests/crm-folders.test.mjs",
-    "test:search": "node tests/search-results.test.mjs",
-    "test:capture": "node --test tests/capture-priority.test.mjs tests/capture-commercial.test.mjs tests/capture-bulk.test.mjs tests/capture-campaign-preparation.test.mjs tests/capture-daily-quota.test.mjs tests/capture-crm-status.test.mjs tests/capture-year-end.test.mjs && npm run test:whatsapp-account",
-    "test:recovery-interval": "node --test tests/recovery-minimum-interval.test.mjs"
+    "test:search": "node tests/search-results.test.mjs && node --test tests/website-enrichment.test.mjs",
+    "test:capture": "node --test tests/capture-priority.test.mjs tests/capture-commercial.test.mjs tests/capture-bulk.test.mjs tests/capture-campaign-preparation.test.mjs tests/capture-daily-quota.test.mjs tests/capture-crm-status.test.mjs tests/capture-year-end.test.mjs tests/capture-promotions.test.mjs && npm run test:whatsapp-account",
+    "test:recovery-interval": "node --test tests/recovery-minimum-interval.test.mjs",
+    "obscura:doctor": "node scripts/obscura-doctor.mjs"
   },
   "dependencies": {
     "@prisma/client": "6.2.1",
     "@supabase/ssr": "^0.12.4",
     "@supabase/supabase-js": "^2.111.0",
-    "next": "15.5.25",
+    "next": "15.5.29",
     "react": "19.0.0",
     "react-dom": "19.0.0",
     "sharp": "^0.35.5"
@@ -55,5 +56,8 @@
   "devDependencies": {
     "playwright": "1.62.0",
     "prisma": "6.2.1"
+  },
+  "overrides": {
+    "postcss": "8.5.23"
   }
 }

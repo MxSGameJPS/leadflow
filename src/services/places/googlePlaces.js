@@ -83,9 +83,9 @@ export function isPossibleWhatsApp(phone, country = "BR") {
 }
 
 function opportunityText(presence) {
-  if (presence.type === "Sem presença encontrada") return "Não possui presença digital encontrada — oportunidade para oferecer um site do zero.";
+  if (presence.type === "Sem presença encontrada") return "Nenhuma presença digital identificada nesta pesquisa — confirme antes de propor um site.";
   if (presence.hasOwnSite) return "Possui site próprio. Avalie qualidade, velocidade, SEO e conversão antes da abordagem.";
-  return `Usa apenas ${presence.type.toLowerCase()} — oportunidade para oferecer um site próprio.`;
+  return `Presença identificada em ${presence.type.toLowerCase()}; site próprio ainda não confirmado.`;
 }
 
 export function normalizePlaceLead(place, filters, { source = "Google Maps", reasonPrefix = "Encontrado automaticamente no Google Maps" } = {}) {
@@ -99,7 +99,7 @@ export function normalizePlaceLead(place, filters, { source = "Google Maps", rea
     phone,
     address,
     email: clean(place.email),
-    instagram: presence.type === "Instagram" ? site : null,
+    instagram: presence.type === "Instagram" ? site : clean(place.instagram),
     rating,
     reviews,
     presence,
@@ -121,7 +121,7 @@ export function normalizePlaceLead(place, filters, { source = "Google Maps", rea
     email: clean(place.email),
     whatsapp: null,
     site,
-    instagram: presence.type === "Instagram" ? site : null,
+    instagram: presence.type === "Instagram" ? site : clean(place.instagram),
     weakSite: presence.weak,
     googleRating: rating === null ? null : String(rating),
     googleReviews: reviews === null ? null : String(reviews),
