@@ -118,7 +118,7 @@ export function classifyEnrichmentError(error, stage) {
   return "UNKNOWN";
 }
 
-export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_API_KEY,provider=websiteSearchProvider(undefined,key),exaSearch=searchExaWebsiteUrls,enabled=process.env.LEADFLOW_OBSCURA_ENABLED !== "false",search=findCandidates,read=readWithObscura,check=read===readWithObscura?checkObscura:async()=>{},budgetMs=180000}={}) {
+export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_API_KEY,provider=websiteSearchProvider(undefined,key),exaSearch=searchExaWebsiteUrls,enabled=process.env.LEADFLOW_OBSCURA_ENABLED !== "false",search=findCandidates,read=readWithObscura,check=read===readWithObscura?checkObscura:async()=>{},budgetMs=180000,signal,onProgress=()=>{}}={}) {
   const rows = [...result.results];
   const pending = rows.map((lead,index)=>({lead,index})).filter(({lead})=>!lead.hasOwnSite);
   const searchProvider = websiteSearchProvider(provider,key);
@@ -154,13 +154,14 @@ export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_A
     }
   }
   const expiresAt = Date.now() + budgetMs;
-  const deadline = AbortSignal.timeout(budgetMs);
+  const timeout = AbortSignal.timeout(budgetMs);
+  const deadline = signal ? AbortSignal.any([timeout,signal]) : timeout;
   let cursor=0;
   async function worker() {
     while (cursor < pending.length) {
       const {lead,index}=pending[cursor++];
-      if (deadline.aborted) {summary.skipped++;rows[index]={...lead,websiteEnrichment:{status:"budget_exhausted"}};continue;}
-      if (!lead.phone || !lead.city || !lead.name) {summary.skipped++;rows[index]={...lead,websiteEnrichment:{status:"insufficient_identity"}};continue;}
+      if (deadline.aborted) {summary.skipped++;rows[index]={...lead,websiteEnrichment:{status:signal?.aborted?"cancelled":"budget_exhausted"}};onProgress(rows[index]);continue;}
+      if (!lead.phone || !lead.city || !lead.name) {summary.skipped++;rows[index]={...lead,websiteEnrichment:{status:"insufficient_identity"}};onProgress(rows[index]);continue;}
       try {
         const domain=emailDomainCandidate(lead.email);
         if (!webSearchConfigured && !domain) {summary.skipped++;rows[index]={...lead,websiteEnrichment:{status:"search_not_configured"}};continue;}
@@ -207,12 +208,13 @@ export async function enrichPlaceResults(result, {key=process.env.BRAVE_SEARCH_A
           }
         }
         if (found) {rows[index]=applyWebsite(lead,found,result.filters);summary.verified++;}
-        else if (deadline.aborted) {summary.skipped++;rows[index]={...lead,websiteEnrichment:{status:"budget_exhausted"}};}
+        else if (deadline.aborted) {summary.skipped++;rows[index]={...lead,websiteEnrichment:{status:signal?.aborted?"cancelled":"budget_exhausted"}};}
         else if (searchFailed) {summary.failed++;rows[index]={...lead,websiteEnrichment:{status:"search_error",errorCode:searchErrorCode}};}
         else if (errors) {summary.failed++;rows[index]={...lead,websiteEnrichment:{status:"verification_error"}};}
         else if (restrictedPages) {summary.restricted++;rows[index]={...lead,websiteEnrichment:{status:"access_restricted"}};}
         else {summary.notVerified++;rows[index]={...lead,websiteEnrichment:{status:webSearchConfigured?"not_verified":"domain_not_verified"}};}
       } catch (error) {summary.failed++;rows[index]={...lead,websiteEnrichment:{status:"search_error",errorCode:recordError(error,"enrichment")}};}
+      finally {onProgress(rows[index]);}
     }
   }
   await Promise.all(Array.from({length:Math.min(2,pending.length)},worker));
