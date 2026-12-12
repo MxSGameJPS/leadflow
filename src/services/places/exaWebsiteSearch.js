@@ -6,7 +6,18 @@ export function extractExaResultUrls(output) {
   const collect = (value, depth = 0) => {
     if (depth > 6 || urls.length >= 20 || value == null) return;
     if (typeof value === "string") {
-      try { collect(JSON.parse(value), depth + 1); return; } catch {}
+      let parsed;
+      let validJson = false;
+      try {
+        parsed = JSON.parse(value);
+        validJson = true;
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+      }
+      if (validJson) {
+        collect(parsed, depth + 1);
+        return;
+      }
       for (const match of value.matchAll(/^\s*(?:URL|Url|url)\s*:\s*(https?:\/\/[^\s<>]+)\s*$/gm)) {
         urls.push(match[1]);
         if (urls.length >= 20) break;
