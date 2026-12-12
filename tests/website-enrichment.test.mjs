@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {candidateUrl,emailDomainCandidate,verifyWebsite,enrichPlaceResults,websiteSearchProvider} from "../src/services/places/websiteEnrichment.js";
-import {extractExaResultUrls,searchExaWebsiteUrls} from "../src/services/places/exaWebsiteSearch.js";
+import {extractExaResultUrls,searchExaWebsiteUrls,WEBSITE_SEARCH_OBJECTIVE} from "../src/services/places/exaWebsiteSearch.js";
 import {normalizePlaceLead} from "../src/services/places/googlePlaces.js";
 
 const filters={country:"BR",city:"Dois Irmãos",state:"RS",category:"Padaria"};
@@ -81,7 +81,7 @@ test("Exa parser supports structured results and MCP text blocks",()=>{
 test("Exa adapter uses MCPorter with sanitized query and bounded result count",async()=>{
   const urls=await searchExaWebsiteUrls({...lead,name:"Padaria & Estrela"},{run:async(command,args,opts)=>{
     assert.equal(command,"mcporter");
-    assert.deepEqual(args,["call","exa.web_search_exa","query=Padaria Estrela Dois Irmãos RS site oficial","numResults=5","--output","raw"]);
+    assert.deepEqual(args,["call","exa.web_search_exa","query=Padaria Estrela Dois Irmãos RS site oficial","numResults=5","objective="+WEBSITE_SEARCH_OBJECTIVE,"--output","raw"]);
     assert.equal(opts.timeoutMs,15000);
     return {stdout:JSON.stringify({results:[{url:page.url}]})};
   }});
@@ -117,4 +117,9 @@ test("Exa errors in nested JSON cannot become candidate URLs",()=>{
   assert.throws(()=>extractExaResultUrls(JSON.stringify(error)),/falha de pesquisa/);
   assert.throws(()=>extractExaResultUrls(JSON.stringify({content:[{type:"text",text:JSON.stringify(error)}]})),/falha de pesquisa/);
   assert.throws(()=>extractExaResultUrls(JSON.stringify({results:[{url:page.url}],error:"quota"})),/falha de pesquisa/);
+});
+
+test("Exa search distinguishes protocol errors and missing candidate URLs",async()=>{
+  await assert.rejects(searchExaWebsiteUrls(lead,{run:async()=>({stdout:JSON.stringify({isError:true})})}),{code:"EXA_PROTOCOL_ERROR"});
+  await assert.rejects(searchExaWebsiteUrls(lead,{run:async()=>({stdout:JSON.stringify({results:[]})})}),{code:"EXA_NO_URLS"});
 });
