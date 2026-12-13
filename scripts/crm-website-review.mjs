@@ -4,6 +4,8 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { reviewCrmWebsites, applyWebsiteReview, eligibleForWebsiteReview } from "../src/services/places/crmWebsiteReview.js";
 
+import { hasBusinessDomainIdentity } from "../src/services/places/websiteEnrichment.js";
+
 nextEnv.loadEnvConfig(process.cwd(), true);
 const directory=path.resolve("data","website-reviews");
 const args=process.argv.slice(2);
@@ -39,7 +41,7 @@ try {
     const report=JSON.parse(await readFile(file,"utf8"));
     const result=await applyWebsiteReview(report,{compareAndSet:async(item,patch)=>{
       const current=await prisma.lead.findUnique({where:{id:item.id}});
-      if(!current || !eligibleForWebsiteReview(current) || new Date(current.updatedAt).toISOString()!==item.previousUpdatedAt || (current.site??null)!==item.previousSite || current.weakSite!==item.previousWeakSite) return false;
+      if(!current || !eligibleForWebsiteReview(current) || !hasBusinessDomainIdentity(current.name,patch.site) || new Date(current.updatedAt).toISOString()!==item.previousUpdatedAt || (current.site??null)!==item.previousSite || current.weakSite!==item.previousWeakSite) return false;
       const write=await prisma.lead.updateMany({
         where:{id:item.id,updatedAt:new Date(item.previousUpdatedAt),site:item.previousSite,weakSite:item.previousWeakSite},
         data:patch,
