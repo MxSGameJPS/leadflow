@@ -40,7 +40,7 @@
     "test:site-variants": "node tests/site-variants.test.mjs",
     "test:crm": "node tests/crm-folders.test.mjs",
     "test:search": "node tests/search-results.test.mjs && node --test tests/website-enrichment.test.mjs tests/crm-website-review.test.mjs tests/website-control.test.mjs",
-    "test:capture": "node --test tests/capture-priority.test.mjs tests/capture-commercial.test.mjs tests/capture-bulk.test.mjs tests/capture-campaign-preparation.test.mjs tests/capture-daily-quota.test.mjs tests/capture-crm-status.test.mjs tests/capture-year-end.test.mjs tests/capture-promotions.test.mjs && npm run test:whatsapp-account",
+    "test:capture": "node --test tests/capture-priority.test.mjs tests/capture-commercial.test.mjs tests/capture-bulk.test.mjs tests/capture-campaign-preparation.test.mjs tests/capture-daily-quota.test.mjs tests/capture-crm-status.test.mjs tests/capture-year-end.test.mjs tests/capture-promotions.test.mjs tests/capture-reply-inbox.test.mjs && npm run test:whatsapp-account",
     "test:recovery-interval": "node --test tests/recovery-minimum-interval.test.mjs",
     "obscura:doctor": "node scripts/obscura-doctor.mjs",
     "crm:website-review": "node scripts/crm-website-review.mjs",
