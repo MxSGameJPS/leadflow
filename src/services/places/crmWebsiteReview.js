@@ -3,7 +3,7 @@ import { classifyWebsite, normalizePhoneDigits } from "./googlePlaces.js";
 
 const brazilianStates = new Set(["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG","PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO","RIO GRANDE DO SUL"]);
 export const REVIEW_LIMIT = 20;
-export const REVIEW_VERSION = 3;
+export const REVIEW_VERSION = 4;
 export const REVIEW_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 function timestamp(value) {
