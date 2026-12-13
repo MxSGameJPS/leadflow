@@ -1,5 +1,5 @@
 import { eligibleForWebsiteReview } from "./crmWebsiteReview.js";
-import { candidateUrl, enrichPlaceResults, readWithObscura, verifyWebsite, classifyEnrichmentError, WEBSITE_VERIFICATION_VERSION } from "./websiteEnrichment.js";
+import { candidateUrl, enrichPlaceResults, readWithObscura, evaluateWebsiteEvidence, classifyEnrichmentError, WEBSITE_VERIFICATION_VERSION } from "./websiteEnrichment.js";
 import { searchExaWebsiteUrls } from "./exaWebsiteSearch.js";
 
 export const CONTROL_LIMIT = 5;
@@ -43,18 +43,19 @@ export async function runWebsiteControl(lead,{enrich=enrichPlaceResults,search=s
   });
   const result=out.results[0];
   const discovered=result?.websiteEnrichment?.status==="verified"?result.site:null;
-  let referenceStatus="not_verified",referenceError=null,referenceFinalHost=null;
+  let referenceStatus="not_verified",referenceError=null,referenceFinalHost=null,referenceEvidence=null;
   try {
     const page=await read(reference,{signal:AbortSignal.timeout(18000)});
     referenceFinalHost=hostOf(page?.url);
     if(!page||typeof page.url!=="string"||typeof page.title!=="string"||typeof page.text!=="string")throw new SyntaxError("Resposta inválida.");
-    referenceStatus=verifyWebsite(blind,page,"BR")?"verified":"not_verified";
+    referenceEvidence=evaluateWebsiteEvidence(blind,page,"BR");
+    referenceStatus=Object.values(referenceEvidence).every(Boolean)?"verified":"not_verified";
   }catch(error){
     referenceError=classifyEnrichmentError(error,"navigation");
     referenceStatus=referenceError==="ROBOTS_RESTRICTED"?"access_restricted":"error";
   }
   const matchesReference=Boolean(discovered&&hostOf(discovered)===expectedHost);
-  return {name:lead.name,city:lead.city,reference,referenceStatus,referenceError,referenceFinalHost,
+  return {name:lead.name,city:lead.city,reference,referenceStatus,referenceError,referenceFinalHost,referenceEvidence,
     searchReturnedReference:foundHosts.has(expectedHost),attemptedReference:visitedHosts.has(expectedHost),
     readReferenceDuringDiscovery:readHosts.has(expectedHost),discoveryStatus:result?.websiteEnrichment?.status||"not_processed",
     discoveredSite:discovered,matchesReference,verificationVersion:WEBSITE_VERIFICATION_VERSION,
