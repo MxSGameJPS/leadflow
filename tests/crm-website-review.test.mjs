@@ -6,7 +6,7 @@ const now=Date.now();
 const checkedAt=new Date(now).toISOString();
 const base={id:"a",name:"Padaria Exemplo",city:"Ivoti",location:"RS",phone:"(51) 99999-8888",site:null,weakSite:true,stage:"novo",updatedAt:checkedAt,notes:"preservar",score:90,grade:"A"};
 const site="https://padariaexemplo.com.br/";
-const finding={status:"verified",evidence:"Domínio compatível com a marca, nome no título, cidade e telefone correspondentes",verificationVersion:2,checkedAt};
+const finding={status:"verified",evidence:"Domínio compatível com a marca, nome no título, cidade e telefone correspondentes",verificationVersion:3,checkedAt};
 const verified={...base,site,websiteEnrichment:finding,score:45,grade:"C",offer:"Auditoria e reformulação de site"};
 const makeReport=async()=>reviewCrmWebsites([base],{enrich:async()=>({results:[verified],websiteEnrichment:{verified:1}})});
 
@@ -61,10 +61,10 @@ test("apply ignores inconclusive records and keeps other items eligible after a 
 
 test("legacy review reports cannot be applied even with fresh timestamps",async()=>{
   const report=await makeReport();
-  assert.equal(report.version,2);
+  assert.equal(report.version,3);
   const compareAndSet=async()=>assert.fail("legacy report must not write");
-  await assert.rejects(applyWebsiteReview({...report,version:1},{compareAndSet}),/versão anterior/);
-  await assert.rejects(applyWebsiteReview({...report,items:[{...report.items[0],verificationVersion:1}]},{compareAndSet}),/Confirmação inválida/);
+  for(const version of [1,2]) await assert.rejects(applyWebsiteReview({...report,version},{compareAndSet}),/versão anterior/);
+  for(const verificationVersion of [1,2]) await assert.rejects(applyWebsiteReview({...report,items:[{...report.items[0],verificationVersion}]},{compareAndSet}),/Confirmação inválida/);
 });
 test("report generation and application reject unverified domain identity",async()=>{
   const unrelated="https://novoguia.com.br/padariaexemplo";
@@ -75,4 +75,12 @@ test("report generation and application reject unverified domain identity",async
   for(const proposedSite of [unrelated,"https://guiafacil.com/site/padariaexemplo","https://padariaexemplo.com.br/diretorio/empresa"]){
     await assert.rejects(applyWebsiteReview({...valid,items:[{...valid.items[0],proposedSite}]},{compareAndSet:async()=>assert.fail("invalid domain must not write")}));
   }
+});
+
+test("affiliate match from a prior report cannot be applied under version three",async()=>{
+  const report=await makeReport();
+  const item={...report.items[0],name:"Rocca CrossFit",proposedSite:"https://www.crossfit.com/gym/35737/rocca-crossfit"};
+  const compareAndSet=async()=>assert.fail("affiliate must not write");
+  await assert.rejects(applyWebsiteReview({...report,items:[item]},{compareAndSet}),/Confirmação inválida/);
+  await assert.rejects(applyWebsiteReview({...report,version:2,items:[{...item,verificationVersion:2}]},{compareAndSet}),/versão anterior/);
 });
