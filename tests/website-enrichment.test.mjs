@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {candidateUrl,emailDomainCandidate,verifyWebsite,enrichPlaceResults,websiteSearchProvider,classifyEnrichmentError,selectWebsiteCandidates,hasBusinessDomainIdentity,WEBSITE_VERIFICATION_VERSION} from "../src/services/places/websiteEnrichment.js";
+import {candidateUrl,emailDomainCandidate,verifyWebsite,enrichPlaceResults,websiteSearchProvider,classifyEnrichmentError,selectWebsiteCandidates,hasBusinessDomainIdentity,evaluateWebsiteEvidence,WEBSITE_VERIFICATION_VERSION} from "../src/services/places/websiteEnrichment.js";
 import {extractExaResultUrls,searchExaWebsiteUrls,WEBSITE_SEARCH_OBJECTIVE} from "../src/services/places/exaWebsiteSearch.js";
 import {normalizePlaceLead,classifyWebsite} from "../src/services/places/googlePlaces.js";
 
@@ -293,4 +293,22 @@ test("affiliate and numbered branch listing paths cannot establish local website
     assert.equal(verifyWebsite(lead,{...page,url}),null);
   }
   assert.equal(verifyWebsite(lead,{...page,url:page.url+"contato"}).site,page.url+"contato");
+});
+
+test("professional descriptors permit full personal identities without accepting partial names",()=>{
+  for(const [name,url] of [
+    ["Psicóloga Simone Rohr","https://simonerohr.com.br/"],
+    ["Psicóloga Daiana Berlitz","https://psicodaianaberlitz.com.br/"],
+    ["Psicóloga Mariana Rosa","https://marianarosapsicologa.com/"],
+  ]) assert.equal(hasBusinessDomainIdentity(name,url),true);
+  for(const url of ["https://psico.com.br/","https://rohr.com.br/","https://psicosimone.com.br/","https://simonerohr.portal.com.br/"])
+    assert.equal(hasBusinessDomainIdentity("Psicóloga Simone Rohr",url),false);
+});
+test("professional title can be omitted but the full identity and contact checks remain mandatory",()=>{
+  const business={name:"Psicóloga Simone Rohr",city:"Dois Irmãos",phone:lead.phone};
+  const candidate={url:"https://simonerohr.com.br/",title:"Simone Rohr | Psicologia",text:business.city+" "+business.phone};
+  assert.ok(verifyWebsite(business,candidate));
+  assert.equal(verifyWebsite(business,{...candidate,title:"Simone"}),null);
+  const evidence=evaluateWebsiteEvidence(business,{...candidate,text:"Outra cidade (51) 99999-0000"});
+  assert.deepEqual(evidence,{eligibleUrl:true,domainIdentity:true,titleMatches:true,cityMatches:false,phoneMatches:false});
 });
