@@ -12,7 +12,7 @@ export async function POST(request){
  try{
   const {leadId,action,messageText,confirmation}=await request.json();
   if(typeof leadId!=="string"||!leadId||leadId.length>128)return error("Lead inválido.");
-  if(action==="inspect")return NextResponse.json({row:await inspectCaptureFollowup({sessionId,leadId}),notice:"Histórico verificado; nada foi enviado."});
+  if(action==="inspect")return NextResponse.json({row:await inspectCaptureFollowup({sessionId,leadId}),notice:"Histórico local avaliado; nada foi enviado. Confira o motivo da elegibilidade."});
   if(action==="approve"){
    if(confirmation!=="APROVAR ACOMPANHAMENTO")return error("Confirme explicitamente a segunda tentativa.");
    return NextResponse.json({row:await approveCaptureFollowup({sessionId,leadId,messageText}),notice:"Segunda tentativa aprovada; aguardando worker e expediente."});

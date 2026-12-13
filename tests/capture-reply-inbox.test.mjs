@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {mkdtemp,rm} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import {assessCaptureReplyHistory} from "../src/services/capture/replyInboxPolicy.js";
+import {assessCaptureReplyHistory,assessRecordedCaptureInbox} from "../src/services/capture/replyInboxPolicy.js";
 import {readCaptureReplyInbox,saveCaptureReplyInbox,summarizeCaptureInbox} from "../src/services/capture/replyInboxStore.js";
 
 const chatId="5551999999999@c.us",first=1760000000,firstSentAt=new Date(first*1000),messageText="Olá, posso preparar uma prévia gratuita?";
@@ -44,4 +44,16 @@ test("persistent inbox preserves refusal, excludes mismatched chats and reports 
   const inbox=summarizeCaptureInbox([{leadId:"a",chatId,status:"sent"},{leadId:"b",chatId:"other@c.us",status:"sent"},{leadId:"c",chatId,status:"approved"}],records,first*1000+660000);
   assert.equal(inbox.total,2);assert.equal(inbox.counts.do_not_contact,1);assert.equal(inbox.counts.not_checked,1);assert.equal(inbox.counts.stale,1);
  }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test("a partial webhook journal never certifies silence and keeps real replies visible",()=>{
+ const target={chatId,sentAt:firstSentAt,messageText};
+ const rows=[{direction:"out",body:messageText,occurredAt:firstSentAt}];
+ const reply={direction:"in",body:"Tenho interesse",occurredAt:new Date((first+60)*1000)};
+ assert.equal(assessRecordedCaptureInbox({target,rows}).status,"history_unverified");
+ assert.equal(assessRecordedCaptureInbox({target,rows:[reply]}).status,"needs_review");
+ assert.equal(assessRecordedCaptureInbox({target,rows:[...rows,reply]}).status,"pending_reply");
+ assert.equal(assessRecordedCaptureInbox({target,rows:[...rows,reply,{direction:"out",body:"Obrigado",occurredAt:new Date((first+90)*1000)}]}).status,"manual_or_external");
+ assert.equal(assessRecordedCaptureInbox({target,rows:[],refusal:true}).status,"do_not_contact");
+ assert.equal(assessRecordedCaptureInbox({target,rows,ambiguous:true}).status,"needs_review");
 });

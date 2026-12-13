@@ -21,3 +21,18 @@ export function assessCaptureReplyHistory({chatId,firstSentAt,messageText,messag
   if(!normalize(latest.body))return {status:"needs_review",replyAt};
   return {status:"pending_reply",replyAt};
 }
+
+// The local journal is not a complete transcript. / El registro local no es una transcripción completa. / O diário local não é uma transcrição completa.
+export function assessRecordedCaptureInbox({target,rows,refusal=false,ambiguous=false}){
+  if(refusal)return {status:"do_not_contact"};
+  if(ambiguous||!Array.isArray(rows)||rows.length>100)return {status:"needs_review"};
+  const messages=rows.map(row=>({chatId:target.chatId,fromMe:row.direction==="out",timestamp:new Date(row.occurredAt).getTime()/1000,body:row.body}));
+  const assessment=assessCaptureReplyHistory({chatId:target.chatId,firstSentAt:target.sentAt,messageText:target.messageText,messages});
+  if(assessment.status==="waiting_reply")return {status:"history_unverified"};
+  if(assessment.status==="history_unverified"){
+    const first=new Date(target.sentAt).getTime();
+    const incoming=rows.filter(row=>row.direction==="in"&&new Date(row.occurredAt).getTime()>=first).sort((a,b)=>new Date(b.occurredAt)-new Date(a.occurredAt));
+    if(incoming.length)return {status:"needs_review",replyAt:new Date(incoming[0].occurredAt).toISOString()};
+  }
+  return assessment;
+}

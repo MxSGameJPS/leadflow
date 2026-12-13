@@ -18,7 +18,7 @@ export async function POST(request){
  try{
   const input=await request.json(),chatId=input.chatId;
   if(!validChat(chatId))return fail("Conversa inválida.");
-  if(input.action==="inspect")return NextResponse.json({row:await inspectSecondAttempt({sessionId,chatId}),notice:"Histórico verificado; nenhum envio realizado."});
+  if(input.action==="inspect")return NextResponse.json({row:await inspectSecondAttempt({sessionId,chatId}),notice:"Histórico local avaliado; nenhum envio realizado. Confira o motivo da elegibilidade."});
   if(input.action==="approve"){
    if(input.confirmation!=="APROVAR_SEGUNDA_TENTATIVA")return fail("Aprovação explícita necessária.");
    return NextResponse.json({row:await approveSecondAttempt({sessionId,chatId,messageText:input.messageText}),notice:"Segunda tentativa aprovada para o worker; nenhum envio imediato."});

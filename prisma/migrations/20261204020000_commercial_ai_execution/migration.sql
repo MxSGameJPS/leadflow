@@ -1,0 +1,2 @@
+CREATE TABLE "CommercialAIExecution" ("id" TEXT NOT NULL PRIMARY KEY,"leadId" TEXT NOT NULL,"kind" TEXT NOT NULL,"auditJson" TEXT NOT NULL,"resultJson" TEXT NOT NULL,"createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX "CommercialAIExecution_leadId_createdAt_idx" ON "CommercialAIExecution"("leadId","createdAt");

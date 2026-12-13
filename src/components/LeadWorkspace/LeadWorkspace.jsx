@@ -10,6 +10,7 @@ import * as AIActions from "../../app/actions/ai.js";
 import { saveLeadWorkspaceAction } from "../../app/actions/workspaces.js";
 import LeadStrategyMap from "../LeadStrategyMap/LeadStrategyMap.jsx";
 import CaptureApproval from "../CaptureApproval/CaptureApproval.jsx";
+import LeadConversations from "../LeadConversations/LeadConversations.jsx";
 import s from "./LeadWorkspace.module.css";
 
 const TABS = [
@@ -22,6 +23,7 @@ const TABS = [
   ["sale", "Venda"],
   ["schedule", "Agendar"],
   ["arena", "Prompt Arena"],
+  ["conversations", "Conversas"],
   ["capture", "Agente de Captação"],
 ];
 
@@ -709,7 +711,7 @@ export default function LeadWorkspace({ initialLead, initialWorkspace, initialPr
         : tab === "site" ? renderSite()
           : tab === "sale" ? renderSale()
             : tab === "schedule" ? renderSchedule()
-              : tab === "capture" ? <CaptureApproval lead={lead} initialMessage={whatsappMessage} /> : renderArena();
+              : tab === "conversations" ? <LeadConversations leadId={lead.id}/> : tab === "capture" ? <CaptureApproval lead={lead} initialMessage={whatsappMessage} /> : renderArena();
 
   return <main className={s.page}>
     <div className={s.breadcrumb}><a href="/crm">← CRM</a><span>/</span><strong>{lead.name}</strong></div>
