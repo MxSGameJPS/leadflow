@@ -45,8 +45,8 @@ export function emailDomainCandidate(email) {
   return candidateUrl("https://"+host);
 }
 
-export const WEBSITE_VERIFICATION_VERSION = 2;
-const genericBrandWords = new Set(["a","o","as","os","de","da","do","das","dos","e","ltda","me","eireli","empresa","centro","clinica","clinic","clinicas","consultorio","odontologia","odontologica","estetica","radiologia","padaria","loja","restaurante","moda","roupas","servicos","comercio","brasil","oficial","site"]);
+export const WEBSITE_VERIFICATION_VERSION = 3;
+const genericBrandWords = new Set(["a","o","as","os","de","da","do","das","dos","e","ltda","me","eireli","empresa","centro","clinica","clinic","clinicas","consultorio","odontologia","odontologica","estetica","radiologia","padaria","loja","restaurante","moda","roupas","servicos","comercio","brasil","oficial","site","crossfit","academia","gym","fitness"]);
 const supportedSuffixes = ["com.br","net.br","org.br","emp.br","med.br","odo.br","adv.br","com.pt","co.ao","co.mz","com","net","org","pt","ao","mz","br","store","shop","clinic","online","site","io"];
 
 export function hasBusinessDomainIdentity(name, value) {
@@ -55,7 +55,8 @@ export function hasBusinessDomainIdentity(name, value) {
   const parsed = new URL(url);
   let pathname;
   try { pathname = decodeURIComponent(parsed.pathname); } catch { return false; }
-  if (/(?:^|\/)(?:diretorio|directory|outros-estabelecimentos|encontre|consulta-cnpj|ficha|fichas|listings)(?:\/|$)/i.test(pathname)) return false;
+  if (/(?:^|\/)(?:diretorio|directory|outros-estabelecimentos|encontre|consulta-cnpj|ficha|fichas|listings|affiliate|affiliates|afiliados|franquias|franchise|franchises)(?:\/|$)/i.test(pathname)) return false;
+  if (/(?:^|\/)(?:gym|gyms|store|stores|loja|lojas|unidade|unidades|branch|branches|location|locations)\/\d+(?:\/|$)/i.test(pathname)) return false;
   const host = parsed.hostname.toLowerCase().replace(/\.$/,"").replace(/^www\./,"");
   const suffix = supportedSuffixes.find(item => host.endsWith("." + item));
   if (!suffix) return false;
@@ -64,17 +65,9 @@ export function hasBusinessDomainIdentity(name, value) {
   const brand = normalize(label).replace(/ /g,"");
   const words = normalize(name).split(" ").filter(Boolean);
   const compact = words.join("");
-  const meaningful = words.filter(word => word.length >= 4 && !genericBrandWords.has(word));
-  if (!meaningful.length || brand.length < 5) return false;
-  if (brand === compact) return true;
-  if (meaningful.some(word => word.length >= 6 && brand === word)) return true;
-  for (let start=0; start<words.length; start++) {
-    for (let end=start+2; end<=Math.min(words.length,start+5); end++) {
-      const group=words.slice(start,end);
-      if (brand.length >= 7 && group.join("") === brand && group.some(word=>meaningful.includes(word))) return true;
-    }
-  }
-  return false;
+  const distinctive = words.filter(word => !genericBrandWords.has(word));
+  if (!distinctive.some(word => word.length >= 4) || brand.length < 5) return false;
+  return brand === compact || brand === distinctive.join("");
 }
 
 export function verifyWebsite(lead, page, country = "BR") {
@@ -86,7 +79,7 @@ export function verifyWebsite(lead, page, country = "BR") {
   const phones = [...(text.match(/(?:\+?\d{1,3}[\s.-]?)?\(?\d{2,3}\)?[\s.-]?\d{4,5}[\s.-]?\d{4}/g) || []), ...(Array.isArray(page.phones) ? page.phones : [])];
   const matchesPhone = expected && phones.some(phone => normalizePhoneDigits(String(phone).replace(/^tel:/i,""),country) === expected);
   if (!matchesPhone) return null;
-  return {site, source:"obscura", evidence:"Domínio compatível com a marca, nome no título, cidade e telefone correspondentes", verificationVersion:WEBSITE_VERIFICATION_VERSION, checkedAt:new Date().toISOString()};
+  return {site, source:"obscura", evidence:"Domínio compatível com a identidade distintiva completa, nome no título, cidade e telefone correspondentes", verificationVersion:WEBSITE_VERIFICATION_VERSION, checkedAt:new Date().toISOString()};
 }
 
 export async function findCandidates(lead, {key,fetchImpl=fetch,country="BR",signal}={}) {
