@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {candidateUrl,emailDomainCandidate,verifyWebsite,enrichPlaceResults,websiteSearchProvider,classifyEnrichmentError,selectWebsiteCandidates} from "../src/services/places/websiteEnrichment.js";
+import {candidateUrl,emailDomainCandidate,verifyWebsite,enrichPlaceResults,websiteSearchProvider,classifyEnrichmentError,selectWebsiteCandidates,hasBusinessDomainIdentity,WEBSITE_VERIFICATION_VERSION} from "../src/services/places/websiteEnrichment.js";
 import {extractExaResultUrls,searchExaWebsiteUrls,WEBSITE_SEARCH_OBJECTIVE} from "../src/services/places/exaWebsiteSearch.js";
-import {normalizePlaceLead} from "../src/services/places/googlePlaces.js";
+import {normalizePlaceLead,classifyWebsite} from "../src/services/places/googlePlaces.js";
 
 const filters={country:"BR",city:"Dois Irmãos",state:"RS",category:"Padaria"};
 const lead=normalizePlaceLead({externalId:"a",name:"Padaria Estrela",phone:"(51) 99999-8888",site:"https://instagram.com/padariaestrela",rating:4.8,reviews:120},filters);
@@ -230,4 +230,37 @@ test("cancelled enrichment stops new searches and preserves original lead data",
   assert.equal(out.results[0].websiteEnrichment.status,"cancelled");
   assert.equal(out.results[0].site,lead.site);
   assert.equal(events.length,1);
+});
+
+test("real CRM false positives are rejected even with matching title, locality and phone",()=>{
+  const cases=[
+    ["Coe - Centro de Odontologia Estética Andrei Sbroglio","Dois Irmãos","https://guiafacil.com/site/coe-centro-de-odontologia-estetica-andrei-sbroglio/dois-irmaos/rs/85802484"],
+    ["Radio X Radiologia Odontológica","Dois Irmãos","https://www.superplano.com.br/outros-estabelecimentos/radio-x-radiologia-odontologica-7840055"],
+    ["Fe Correia Clinic","Ivoti","https://portalmicropigmentacao.com.br/clinicas/fe-correia-clinic/"],
+  ];
+  for(const [name,city,url] of cases){
+    const business={name,city,phone:lead.phone};
+    assert.equal(candidateUrl(url),null);
+    assert.equal(classifyWebsite(url).hasOwnSite,false);
+    assert.equal(verifyWebsite(business,{url,title:name,text:city+" "+lead.phone}),null);
+  }
+});
+test("unknown third-party domains cannot verify a business merely by repeating its contact details",()=>{
+  for(const url of ["https://novoguia.com.br/empresas/padariaestrela","https://padariaestrela.novoguia.com.br/","https://novoguia.com.br/padariaestrela","https://padariaestrela.com.br/diretorio/empresa","https://padariaestrela.com.br/%64iretorio/empresa"]){
+    assert.equal(verifyWebsite(lead,{...page,url}),null,url);
+  }
+});
+test("domain identity accepts a compatible brand on an explicit supported domain and rejects weak matches",()=>{
+  assert.equal(hasBusinessDomainIdentity("Padaria Estrela","https://www.padaria-estrela.com.br/"),true);
+  assert.equal(hasBusinessDomainIdentity("Fe Correia Clinic","https://fecorreia.com.br/"),true);
+  assert.equal(hasBusinessDomainIdentity("Padaria Estrela","https://padaria.com.br/"),false);
+  assert.equal(hasBusinessDomainIdentity("Padaria Estrela","https://padariaestrela-portal.com.br/"),false);
+  assert.equal(verifyWebsite(lead,page).verificationVersion,WEBSITE_VERIFICATION_VERSION);
+});
+test("unknown directory matches do not change CRM search opportunity scoring",async()=>{
+  const out=await enrichPlaceResults(result,{...options,search:async()=>["https://novoguia.com.br/padariaestrela"],read:async()=>({...page,url:"https://novoguia.com.br/padariaestrela"})});
+  assert.equal(out.results[0].site,lead.site);
+  assert.equal(out.results[0].score,lead.score);
+  assert.equal(out.results[0].hasOwnSite,false);
+  assert.equal(out.websiteEnrichment.verified,0);
 });
