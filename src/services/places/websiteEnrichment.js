@@ -5,7 +5,7 @@ import { searchExaWebsiteUrls } from "./exaWebsiteSearch.js";
 import { classifyWebsite, normalizePlaceLead, normalizePhoneDigits } from "./googlePlaces.js";
 
 const exec = promisify(execFile);
-const blocked = ["google.com","google.com.br","bing.com","brave.com","yahoo.com","duckduckgo.com","instagram.com","facebook.com","linkedin.com","tiktok.com","youtube.com","whatsapp.com","wa.me","tripadvisor.com","tripadvisor.com.br","guiamais.com.br","telelistas.net","econodata.com.br","cnpj.biz","solutudo.com.br","apontador.com.br","restaurantguru.com","yelp.com","reclameaqui.com.br","jusbrasil.com.br","mapquest.com","waze.com","linktr.ee","ifood.com.br","wikipedia.org","wikidata.org","r.jina.ai"];
+const blocked = ["google.com","google.com.br","bing.com","brave.com","yahoo.com","duckduckgo.com","instagram.com","facebook.com","linkedin.com","tiktok.com","youtube.com","whatsapp.com","wa.me","tripadvisor.com","tripadvisor.com.br","guiamais.com.br","telelistas.net","econodata.com.br","cnpj.biz","solutudo.com.br","apontador.com.br","restaurantguru.com","yelp.com","reclameaqui.com.br","jusbrasil.com.br","mapquest.com","waze.com","linktr.ee","ifood.com.br","wikipedia.org","wikidata.org","r.jina.ai","guiafacil.com","superplano.com.br","portalmicropigmentacao.com.br","guiasaudebrasil.com.br","agendarconsulta.com","cylex.com.br","guiapj.com.br","casadosdados.com.br","efirma.com.br","cebes.com.br","b2bleads.com.br"];
 const normalize = value => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
 const contains = (text,value) => Boolean(normalize(value)) && (" "+normalize(text)+" ").includes(" "+normalize(value)+" ");
 
@@ -45,16 +45,46 @@ export function emailDomainCandidate(email) {
   return candidateUrl("https://"+host);
 }
 
+export const WEBSITE_VERIFICATION_VERSION = 2;
+const genericBrandWords = new Set(["a","o","as","os","de","da","do","das","dos","e","ltda","me","eireli","empresa","centro","clinica","clinic","clinicas","consultorio","odontologia","odontologica","estetica","radiologia","padaria","loja","restaurante","moda","roupas","servicos","comercio","brasil","oficial","site"]);
+const supportedSuffixes = ["com.br","net.br","org.br","emp.br","med.br","odo.br","adv.br","com.pt","co.ao","co.mz","com","net","org","pt","ao","mz","br","store","shop","clinic","online","site","io"];
+
+export function hasBusinessDomainIdentity(name, value) {
+  const url = candidateUrl(value);
+  if (!url) return false;
+  const host = new URL(url).hostname.toLowerCase().replace(/\.$/,"").replace(/^www\./,"");
+  const suffix = supportedSuffixes.find(item => host.endsWith("." + item));
+  if (!suffix) return false;
+  const label = host.slice(0,-suffix.length-1);
+  if (!label || label.includes(".")) return false;
+  const brand = normalize(label).replace(/ /g,"");
+  const words = normalize(name).split(" ").filter(Boolean);
+  const compact = words.join("");
+  const meaningful = words.filter(word => word.length >= 4 && !genericBrandWords.has(word));
+  if (!meaningful.length || brand.length < 5) return false;
+  if (brand === compact) return true;
+  if (meaningful.some(word => word.length >= 6 && brand === word)) return true;
+  for (let start=0; start<words.length; start++) {
+    for (let end=start+2; end<=Math.min(words.length,start+5); end++) {
+      const group=words.slice(start,end);
+      if (brand.length >= 7 && group.join("") === brand && group.some(word=>meaningful.includes(word))) return true;
+    }
+  }
+  return false;
+}
+
 export function verifyWebsite(lead, page, country = "BR") {
   const site = candidateUrl(page?.url);
-  if (!site || !lead.name || !contains(page.title,lead.name)) return null;
+  if (!site || !lead.name || !contains(page.title,lead.name) || !hasBusinessDomainIdentity(lead.name,site)) return null;
+  const pathname = new URL(site).pathname;
+  if (/(?:^|\/)(?:diretorio|directory|outros-estabelecimentos|encontre|consulta-cnpj|ficha|fichas|listings)(?:\/|$)/i.test(pathname)) return null;
   const text = String(page.text || "").slice(0,50000);
   if (!contains(text,lead.city)) return null;
   const expected = normalizePhoneDigits(lead.phone,country);
   const phones = [...(text.match(/(?:\+?\d{1,3}[\s.-]?)?\(?\d{2,3}\)?[\s.-]?\d{4,5}[\s.-]?\d{4}/g) || []), ...(Array.isArray(page.phones) ? page.phones : [])];
   const matchesPhone = expected && phones.some(phone => normalizePhoneDigits(String(phone).replace(/^tel:/i,""),country) === expected);
   if (!matchesPhone) return null;
-  return {site, source:"obscura", evidence:"Nome no título, cidade e telefone correspondentes", checkedAt:new Date().toISOString()};
+  return {site, source:"obscura", evidence:"Domínio compatível com a marca, nome no título, cidade e telefone correspondentes", verificationVersion:WEBSITE_VERIFICATION_VERSION, checkedAt:new Date().toISOString()};
 }
 
 export async function findCandidates(lead, {key,fetchImpl=fetch,country="BR",signal}={}) {
