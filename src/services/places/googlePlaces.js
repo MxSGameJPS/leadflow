@@ -22,6 +22,7 @@ export const COUNTRY_NAMES = {
 };
 
 const WEBSITE_GROUPS = [
+  { label: "Diretório de terceiros", weak: true, hosts: ["guiafacil.com", "superplano.com.br", "portalmicropigmentacao.com.br", "guiasaudebrasil.com.br", "agendarconsulta.com", "cylex.com.br", "guiapj.com.br", "casadosdados.com.br", "efirma.com.br", "cebes.com.br", "b2bleads.com.br", "guiamais.com.br", "telelistas.net", "econodata.com.br", "cnpj.biz", "solutudo.com.br", "apontador.com.br", "restaurantguru.com", "tripadvisor.com", "tripadvisor.com.br", "yelp.com"] },
   { label: "Instagram", weak: true, hosts: ["instagram.com"] },
   { label: "Facebook", weak: true, hosts: ["facebook.com", "fb.com"] },
   { label: "Link na bio", weak: true, hosts: ["linktr.ee", "beacons.ai", "bio.site", "meulink.bio.br", "campsite.bio", "taplink.cc"] },
