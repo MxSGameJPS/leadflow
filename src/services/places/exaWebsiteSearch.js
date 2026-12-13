@@ -1,7 +1,7 @@
 import { runIntentCommand } from "../intent/commandRunner.js";
 import { cleanIntentQuery } from "../intent/intentQueries.js";
 
-export const WEBSITE_SEARCH_OBJECTIVE = "Find official business websites matching the business name and locality. Prioritize first-party websites and contact pages. Exclude social networks, directories, business listing profiles, health registries, appointment marketplaces and unrelated companies. A page describing a business on a third-party domain is not its official website. Prefer distinct official website hosts instead of duplicate pages. Return the original source URLs.";
+export const WEBSITE_SEARCH_OBJECTIVE = "Find official business websites matching the business name and locality. Prioritize first-party websites and contact pages. Exclude social networks, directories, business listing profiles, health registries, appointment marketplaces and unrelated companies. A page describing a business on a third-party domain is not its official website. Exclude affiliate profiles, franchise locators, branch directories and pages hosted by a parent brand rather than the local establishment. Prefer distinct official website hosts instead of duplicate pages. Return the original source URLs.";
 
 export function extractExaResultUrls(output) {
   const urls = [];
