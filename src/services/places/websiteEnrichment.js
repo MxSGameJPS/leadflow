@@ -52,7 +52,11 @@ const supportedSuffixes = ["com.br","net.br","org.br","emp.br","med.br","odo.br"
 export function hasBusinessDomainIdentity(name, value) {
   const url = candidateUrl(value);
   if (!url) return false;
-  const host = new URL(url).hostname.toLowerCase().replace(/\.$/,"").replace(/^www\./,"");
+  const parsed = new URL(url);
+  let pathname;
+  try { pathname = decodeURIComponent(parsed.pathname); } catch { return false; }
+  if (/(?:^|\/)(?:diretorio|directory|outros-estabelecimentos|encontre|consulta-cnpj|ficha|fichas|listings)(?:\/|$)/i.test(pathname)) return false;
+  const host = parsed.hostname.toLowerCase().replace(/\.$/,"").replace(/^www\./,"");
   const suffix = supportedSuffixes.find(item => host.endsWith("." + item));
   if (!suffix) return false;
   const label = host.slice(0,-suffix.length-1);
@@ -76,8 +80,6 @@ export function hasBusinessDomainIdentity(name, value) {
 export function verifyWebsite(lead, page, country = "BR") {
   const site = candidateUrl(page?.url);
   if (!site || !lead.name || !contains(page.title,lead.name) || !hasBusinessDomainIdentity(lead.name,site)) return null;
-  const pathname = new URL(site).pathname;
-  if (/(?:^|\/)(?:diretorio|directory|outros-estabelecimentos|encontre|consulta-cnpj|ficha|fichas|listings)(?:\/|$)/i.test(pathname)) return null;
   const text = String(page.text || "").slice(0,50000);
   if (!contains(text,lead.city)) return null;
   const expected = normalizePhoneDigits(lead.phone,country);
