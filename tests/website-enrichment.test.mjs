@@ -264,3 +264,33 @@ test("unknown directory matches do not change CRM search opportunity scoring",as
   assert.equal(out.results[0].hasOwnSite,false);
   assert.equal(out.websiteEnrichment.verified,0);
 });
+
+test("Rocca CrossFit affiliate profile is not a locally owned website",()=>{
+  const business={name:"Rocca CrossFit",city:"Dois Irmãos",phone:lead.phone};
+  const url="https://www.crossfit.com/gym/35737/rocca-crossfit";
+  assert.equal(classifyWebsite(url).hasOwnSite,false);
+  assert.equal(candidateUrl(url),null);
+  assert.equal(hasBusinessDomainIdentity(business.name,url),false);
+  assert.equal(verifyWebsite(business,{url,title:business.name,text:business.city+" "+business.phone}),null);
+  assert.equal(hasBusinessDomainIdentity(business.name,"https://roccacrossfit.com.br/"),true);
+  assert.equal(hasBusinessDomainIdentity(business.name,"https://rocca.com.br/"),true);
+});
+test("a shared brand or surname alone cannot establish a multiword local identity",()=>{
+  for(const [name,url] of [
+    ["Rocca CrossFit","https://crossfit.com.br/"],
+    ["Estrela Rede Exemplo","https://redeexemplo.com.br/"],
+    ["Fe Correia Clinic","https://correia.com.br/"],
+    ["Aurora Rede Exemplo","https://exemplo.com.br/"],
+    ["Aurora Rede Exemplo","https://aurora.com.br/"],
+  ]) assert.equal(hasBusinessDomainIdentity(name,url),false,name+" "+url);
+  assert.equal(hasBusinessDomainIdentity("Fe Correia Clinic","https://fecorreia.com.br/"),true);
+  assert.equal(hasBusinessDomainIdentity("Aurora Rede Exemplo","https://auroraredeexemplo.com.br/"),true);
+});
+test("affiliate and numbered branch listing paths cannot establish local website ownership",()=>{
+  for(const pathname of ["/affiliate/123","/franquias/estrela","/gym/123/estrela","/lojas/123/estrela","/locations/123/estrela","/%61ffiliates/123"]) {
+    const url=page.url.replace(/\/$/,"")+pathname;
+    assert.equal(hasBusinessDomainIdentity(lead.name,url),false,url);
+    assert.equal(verifyWebsite(lead,{...page,url}),null);
+  }
+  assert.equal(verifyWebsite(lead,{...page,url:page.url+"contato"}).site,page.url+"contato");
+});
