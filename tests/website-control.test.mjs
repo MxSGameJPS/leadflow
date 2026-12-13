@@ -49,3 +49,10 @@ test("control never counts a different domain as rediscovery",async()=>{
   assert.equal(result.matchesReference,false);
   assert.equal(result.referenceStatus,"verified");
 });
+
+test("reference diagnostics expose boolean evidence without page contents or phone numbers",async()=>{
+  const out=await runWebsiteControl(lead,{search:async()=>[page.url],read:async()=>({...page,text:"Outro município"})});
+  assert.equal(out.referenceStatus,"not_verified");
+  assert.deepEqual(out.referenceEvidence,{eligibleUrl:true,domainIdentity:true,titleMatches:true,cityMatches:false,phoneMatches:false});
+  assert.equal(JSON.stringify(out).includes(lead.phone),false);
+});
