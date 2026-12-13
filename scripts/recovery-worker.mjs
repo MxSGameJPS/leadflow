@@ -2,6 +2,7 @@ import {commercialAccountId,openwaConnectionId} from "../src/services/whatsapp/a
 import {hasOtherSessionData} from "../src/services/whatsapp/sessionContinuity.js";
 import fs from "node:fs";
 import {pollOutreachReplies} from "../src/services/intelligence/outreach.js";
+import {saveCaptureReplyInbox} from "../src/services/capture/replyInboxStore.js";
 import {publishScheduledSocialPosts} from "../src/services/social/publisher.js";
 import {cleanupPublishedSocialMedia} from "../src/services/social/r2Cleanup.js";
 import {checkScheduledSocialWeeklyAnalysis} from "../src/services/social/weeklyAutomation.js";
@@ -299,6 +300,7 @@ async function findLatestLiveReply(chatId,sentAt){
  }finally{clearTimeout(timer)}
 }
 let lastOutreachScan=0;
+let lastCaptureInboxScan=0;
 let lastSocialCycle=0;
 let lastWeeklyCheck=0;
 let lastCaptureFollowupScan=0;
@@ -315,9 +317,18 @@ async function check(){
  }
  if(!process.env.OPENWA_SESSION_ID?.trim()){console.log("[expediente] OPENWA_SESSION_ID ausente.");return;}
  if(await hasOtherSessionData(prisma,sessionId)){console.warn("[expediente] Histórico de sessões antigas encontrado. Envios bloqueados até migração da conta: npm run whatsapp:account");return;}
+ if(sessionId&&Date.now()-lastCaptureInboxScan>=60000){
+  lastCaptureInboxScan=Date.now();
+  const updates=[];
+  try{
+   const result=await pollOutreachReplies({sessionId,channel:"capture",limit:5,onCaptureAssessment:item=>updates.push(item)});
+   console.log("[captação respostas] Monitoramento:",JSON.stringify(result));
+  }catch(error){console.error("[captação respostas] Monitoramento indisponível:",error.message)}
+  if(updates.length)try{await saveCaptureReplyInbox(sessionId,updates)}catch(error){console.error("[captação respostas] Registro local indisponível:",error.message)}
+ }
  if(sessionId&&Date.now()-lastOutreachScan>5*60*1000){
   lastOutreachScan=Date.now();
-  try{const result=await pollOutreachReplies({sessionId,limit:5});console.log("[inteligência] Monitoramento de respostas:",JSON.stringify(result));}
+  try{const result=await pollOutreachReplies({sessionId,channel:"recovery",limit:5});console.log("[inteligência] Monitoramento de respostas:",JSON.stringify(result));}
   catch(e){console.error("[inteligência] Monitoramento indisponível:",e.message)}
  }
  if(!sessionId){console.log("[expediente] OPENWA_SESSION_ID ausente.");return;}
