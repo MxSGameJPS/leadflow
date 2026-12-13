@@ -45,8 +45,22 @@ export function emailDomainCandidate(email) {
   return candidateUrl("https://"+host);
 }
 
-export const WEBSITE_VERIFICATION_VERSION = 3;
+export const WEBSITE_VERIFICATION_VERSION = 4;
 const genericBrandWords = new Set(["a","o","as","os","de","da","do","das","dos","e","ltda","me","eireli","empresa","centro","clinica","clinic","clinicas","consultorio","odontologia","odontologica","estetica","radiologia","padaria","loja","restaurante","moda","roupas","servicos","comercio","brasil","oficial","site","crossfit","academia","gym","fitness"]);
+const professionalTitles = new Map([
+  ["psicologa",["psico","psicologia"]],["psicologo",["psico","psicologia"]],
+  ["dentista",["odonto"]],["odontologista",["odonto"]],
+  ["nutricionista",["nutri"]],["fisioterapeuta",["fisio"]],
+  ["advogada",[]],["advogado",[]],["medica",[]],["medico",[]],
+]);
+function professionalIdentity(name) {
+  const words=normalize(name).split(" ").filter(Boolean);
+  const title=words[0];
+  if(!professionalTitles.has(title))return null;
+  const identity=words.slice(1);
+  if(identity.length<2 || identity.some(word=>genericBrandWords.has(word)) || identity.join("").length<7)return null;
+  return {identity,aliases:[title,...professionalTitles.get(title)]};
+}
 const supportedSuffixes = ["com.br","net.br","org.br","emp.br","med.br","odo.br","adv.br","com.pt","co.ao","co.mz","com","net","org","pt","ao","mz","br","store","shop","clinic","online","site","io"];
 
 export function hasBusinessDomainIdentity(name, value) {
@@ -67,19 +81,28 @@ export function hasBusinessDomainIdentity(name, value) {
   const compact = words.join("");
   const distinctive = words.filter(word => !genericBrandWords.has(word));
   if (!distinctive.some(word => word.length >= 4) || brand.length < 5) return false;
-  return brand === compact || brand === distinctive.join("");
+  if (brand === compact || brand === distinctive.join("")) return true;
+  const professional=professionalIdentity(name);
+  if(!professional)return false;
+  const full=professional.identity.join("");
+  return brand===full || professional.aliases.some(alias=>brand===alias+full || brand===full+alias);
+}
+
+export function evaluateWebsiteEvidence(lead, page, country = "BR") {
+  const site = candidateUrl(page?.url);
+  const professional=professionalIdentity(lead.name);
+  const titleMatches=Boolean(lead.name && (contains(page?.title,lead.name) || (professional && contains(page?.title,professional.identity.join(" ")))));
+  const text = String(page?.text || "").slice(0,50000);
+  const expected = normalizePhoneDigits(lead.phone,country);
+  const phones = [...(text.match(/(?:\+?\d{1,3}[\s.-]?)?\(?\d{2,3}\)?[\s.-]?\d{4,5}[\s.-]?\d{4}/g) || []), ...(Array.isArray(page?.phones) ? page?.phones : [])];
+  const matchesPhone = Boolean(expected && phones.some(phone => normalizePhoneDigits(String(phone).replace(/^tel:/i,""),country) === expected));
+  return {eligibleUrl:Boolean(site),domainIdentity:Boolean(site && hasBusinessDomainIdentity(lead.name,site)),titleMatches,cityMatches:contains(text,lead.city),phoneMatches:matchesPhone};
 }
 
 export function verifyWebsite(lead, page, country = "BR") {
-  const site = candidateUrl(page?.url);
-  if (!site || !lead.name || !contains(page.title,lead.name) || !hasBusinessDomainIdentity(lead.name,site)) return null;
-  const text = String(page.text || "").slice(0,50000);
-  if (!contains(text,lead.city)) return null;
-  const expected = normalizePhoneDigits(lead.phone,country);
-  const phones = [...(text.match(/(?:\+?\d{1,3}[\s.-]?)?\(?\d{2,3}\)?[\s.-]?\d{4,5}[\s.-]?\d{4}/g) || []), ...(Array.isArray(page.phones) ? page.phones : [])];
-  const matchesPhone = expected && phones.some(phone => normalizePhoneDigits(String(phone).replace(/^tel:/i,""),country) === expected);
-  if (!matchesPhone) return null;
-  return {site, source:"obscura", evidence:"Domínio compatível com a identidade distintiva completa, nome no título, cidade e telefone correspondentes", verificationVersion:WEBSITE_VERIFICATION_VERSION, checkedAt:new Date().toISOString()};
+  const evidence=evaluateWebsiteEvidence(lead,page,country);
+  if(!Object.values(evidence).every(Boolean))return null;
+  return {site:candidateUrl(page.url), source:"obscura", evidence:"Domínio compatível com a identidade distintiva completa, nome no título, cidade e telefone correspondentes", verificationVersion:WEBSITE_VERIFICATION_VERSION, checkedAt:new Date().toISOString()};
 }
 
 export async function findCandidates(lead, {key,fetchImpl=fetch,country="BR",signal}={}) {
