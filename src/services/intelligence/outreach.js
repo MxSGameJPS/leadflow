@@ -19,7 +19,8 @@ export async function pollOutreachReplies({sessionId,limit=50,channel,onCaptureA
   ...capture.map(x=>({channel:"capture",leadId:x.leadId,chatId:x.chatId,messageText:x.messageText,sentAt:x.sentAt})),
   ...recovery.filter(x=>recoveryDates.get(x.decisionId)).map(x=>({channel:"recovery",chatId:x.chatId,messageText:x.messageSnapshot,sentAt:recoveryDates.get(x.decisionId)}))
  ].filter(x=>validChat(x.chatId));
- const existing=await prisma.outreachObservation.findMany({where:{sessionId},select:{channel:true,chatId:true,checkedAt:true}});
+ const existing=await prisma.outreachObservation.findMany({where:{sessionId},select:{channel:true,chatId:true,checkedAt:true,status:true,replyAt:true}});
+ const observations=new Map(existing.map(x=>[x.channel+":"+x.chatId,x]));
  const last=new Map(existing.map(x=>[x.channel+":"+x.chatId,x.checkedAt?.getTime()||0]));
  targets.sort((a,b)=>(last.get(a.channel+":"+a.chatId)||0)-(last.get(b.channel+":"+b.chatId)||0));
  const report={checked:0,replyFound:0,unverified:0,failed:0,total:targets.length,source:"local"};
@@ -33,7 +34,12 @@ export async function pollOutreachReplies({sessionId,limit=50,channel,onCaptureA
   const where={sessionId_channel_chatId:{sessionId,channel:target.channel,chatId:target.chatId}};
   const baseData={sessionId,channel:target.channel,chatId:target.chatId,leadId:target.leadId||null,messageText:target.messageText||""};
   const recorded=await getRecordedReply(prisma,sessionId,target.chatId,target.sentAt,target.leadId);
+  const previous=observations.get(target.channel+":"+target.chatId);
   if(recorded){
+   if(previous?.replyAt&&previous.replyAt>=recorded.occurredAt){
+    await prisma.outreachObservation.updateMany({where:{sessionId,channel:target.channel,chatId:target.chatId,replyAt:{gte:recorded.occurredAt}},data:{checkedAt:new Date()}});
+    report.checked++;report.replyFound++;continue;
+   }
    // Covers the reply arriving before the send HTTP acknowledgement was committed.
    await prisma.$transaction(async tx=>{
     const current=await tx.outreachObservation.findUnique({where});
@@ -50,8 +56,12 @@ export async function pollOutreachReplies({sessionId,limit=50,channel,onCaptureA
   // No recorded reply is not proof of silence. Preserve positive evidence,
   // replace stale no-reply indicators with unverified and never call OpenWA.
   report.checked++;report.unverified++;
-  await prisma.outreachObservation.updateMany({where:{sessionId,channel:target.channel,chatId:target.chatId,status:{not:"replied"}},data:{status:"unverified",checkedAt:new Date(),lastError:"Cobertura do histórico não comprovada; use sincronização manual."}});
-  await prisma.outreachObservation.upsert({where,create:{...baseData,status:"unverified",checkedAt:new Date(),lastError:"Cobertura do histórico não comprovada; use sincronização manual."},update:{checkedAt:new Date()}});
+  const checkedAt=new Date(),lastError="Cobertura do histórico não comprovada; use sincronização manual.";
+  if(previous){
+   await prisma.outreachObservation.updateMany({where:{sessionId,channel:target.channel,chatId:target.chatId,...(previous.status==="replied"?{status:"replied"}:{status:{not:"replied"}})},data:previous.status==="replied"?{checkedAt}:{status:"unverified",checkedAt,lastError}});
+  }else{
+   await prisma.outreachObservation.upsert({where,create:{...baseData,status:"unverified",checkedAt,lastError},update:{checkedAt}});
+  }
  }
  return report;
 }

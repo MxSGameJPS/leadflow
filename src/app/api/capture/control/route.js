@@ -1,3 +1,4 @@
+import {isSqliteBusy} from "../../../../lib/sqliteErrors.js";
 import {getDispatchHealth} from "../../../../services/whatsapp/dispatchSafety.js";
 import {commercialAccountId} from "../../../../services/whatsapp/accountIdentity.js";
 import {hasOtherSessionData} from "../../../../services/whatsapp/sessionContinuity.js";
@@ -9,6 +10,10 @@ import {getWorkWindow} from "../../../../services/recovery/workSchedule.js";
 import {getCaptureDailyUsage} from "../../../../services/capture/dailyQuota.js";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
+function unavailable(error){
+ if(isSqliteBusy(error))return NextResponse.json({error:"Banco SQLite temporariamente ocupado. Atualize o painel após alguns segundos; confira o estado antes de repetir uma ação."},{status:503,headers:{"Retry-After":"5"}});
+ return NextResponse.json({error:error.message},{status:500});
+}
 function reject(){return NextResponse.json({error:"Controle disponível apenas no ambiente local."},{status:403})}
 async function snapshot(){
  const sessionId=commercialAccountId();
@@ -29,7 +34,7 @@ async function snapshot(){
 }
 export async function GET(){
  if(process.env.NODE_ENV==="production")return reject();
- try{return NextResponse.json(await snapshot())}catch(e){return NextResponse.json({error:e.message},{status:500})}
+ try{return NextResponse.json(await snapshot())}catch(e){return unavailable(e)}
 }
 export async function POST(request){
  if(process.env.NODE_ENV==="production")return reject();
@@ -46,5 +51,5 @@ export async function POST(request){
   else if(action==="start_recovery"||action==="pause_recovery")setRecoveryRunning(action==="start_recovery");
   else setCaptureRunning(action==="start");
   return NextResponse.json(await snapshot());
- }catch(e){return NextResponse.json({error:e.message},{status:500})}
+ }catch(e){return unavailable(e)}
 }

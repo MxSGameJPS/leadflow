@@ -47,7 +47,9 @@
     "crm:website-control": "node scripts/crm-website-control.mjs",
     "whatsapp:doctor": "node scripts/whatsapp-doctor.mjs",
     "whatsapp:webhook:doctor": "node scripts/whatsapp-webhook-doctor.mjs",
-    "whatsapp:webhook:bridge": "node scripts/whatsapp-webhook-bridge.mjs"
+    "whatsapp:webhook:bridge": "node scripts/whatsapp-webhook-bridge.mjs",
+    "db:doctor": "node scripts/sqlite-doctor.mjs",
+    "test:sqlite": "node --test tests/sqlite-runtime.test.mjs"
   },
   "dependencies": {
     "@prisma/client": "6.2.1",

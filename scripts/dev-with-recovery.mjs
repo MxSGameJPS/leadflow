@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import nextEnv from "@next/env";
 import { readBridgeConfig } from "./lib/webhook-bridge-config.mjs";
+import { sqliteRuntimeUrl,prepareSqliteRuntime } from "./lib/sqlite-runtime.mjs";
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const nextBin=path.join(root,"node_modules","next","dist","bin","next");
@@ -32,6 +33,19 @@ if(bridgeConfig&&!await portAvailable(bridgeConfig.port,bridgeConfig.bind)){
  console.error("[LeadFlow] Ponte de webhooks indisponível na porta "+bridgeConfig.port+". Feche a ponte manual antiga e confira o endereço configurado. Nenhum agente será iniciado.");
  process.exit(1);
 }
+// Open the database before accepting webhooks or starting dispatch.
+let startupDb;
+try{
+ process.env.DATABASE_URL=sqliteRuntimeUrl(process.env.DATABASE_URL);
+ const {PrismaClient}=await import("@prisma/client");
+ startupDb=new PrismaClient();
+ const state=await prepareSqliteRuntime(startupDb);
+ console.log("[SQLite] Modo "+state.journalMode.toUpperCase()+"; espera por bloqueio: "+state.busyTimeoutMs+" ms.");
+}catch(error){
+ console.error("[SQLite] Inicialização não concluída ("+(error.code||error.name)+"). Feche outros processos do LeadFlow/Prisma Studio e verifique o banco. Nenhum agente iniciado.");
+ process.exitCode=1;
+}finally{await startupDb?.$disconnect();}
+if(process.exitCode===1)process.exit(1);
 let server=null,bridge=null,worker=null,stopping=false,bridgeTimer=null;
 function stop(code=0){
  if(stopping)return;

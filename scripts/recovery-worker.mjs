@@ -11,7 +11,7 @@ import {cleanupPublishedSocialMedia} from "../src/services/social/r2Cleanup.js";
 import {checkScheduledSocialWeeklyAnalysis} from "../src/services/social/weeklyAutomation.js";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
-import {PrismaClient} from "@prisma/client";
+import {prisma} from "../src/lib/prisma.js";
 import {getRecoveryRest} from "../src/services/recovery/workSchedule.js";
 import {getActivePromotion,readPromotions} from "../src/services/capture/promotionStore.js";
 import {buildPromotionMessage,isPromotionVariant,promotionFingerprint} from "../src/services/capture/promotionPolicy.js";
@@ -37,7 +37,6 @@ for(const name of [".env.local",".env"]){
   process.env[match[1]]=value;
  }
 }
-const prisma=new PrismaClient();
 const sessionId=commercialAccountId();
 const lock=path.join(root,".recovery-worker.lock");
 let lockFd;
@@ -342,14 +341,14 @@ async function check(){
   lastCaptureInboxScan=Date.now();
   const updates=[];
   try{
-   const result=await pollOutreachReplies({sessionId,channel:"capture",limit:50,onCaptureAssessment:item=>updates.push(item)});
+   const result=await pollOutreachReplies({sessionId,channel:"capture",limit:10,onCaptureAssessment:item=>updates.push(item)});
    console.log("[captação respostas] Monitoramento:",JSON.stringify(result));
   }catch(error){console.error("[captação respostas] Monitoramento indisponível:",error.message)}
   if(updates.length)try{await saveCaptureReplyInbox(sessionId,updates)}catch(error){console.error("[captação respostas] Registro local indisponível:",error.message)}
  }
  if(sessionId&&Date.now()-lastOutreachScan>5*60*1000){
   lastOutreachScan=Date.now();
-  try{const result=await pollOutreachReplies({sessionId,channel:"recovery",limit:50});console.log("[inteligência] Monitoramento de respostas:",JSON.stringify(result));}
+  try{const result=await pollOutreachReplies({sessionId,channel:"recovery",limit:10});console.log("[inteligência] Monitoramento de respostas:",JSON.stringify(result));}
   catch(e){console.error("[inteligência] Monitoramento indisponível:",e.message)}
  }
  if(!sessionId){console.log("[expediente] OPENWA_SESSION_ID ausente.");return;}
