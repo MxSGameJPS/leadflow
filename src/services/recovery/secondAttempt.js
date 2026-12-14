@@ -1,4 +1,6 @@
-import {openwaConnectionId} from "../../services/whatsapp/accountIdentity.js";
+import {hasRecordedReply,hasRecordedRefusal} from "../whatsapp/webhookEvents.js";
+import {readHistory} from "../whatsapp/historyClient.js";
+import {readLocalAssessment} from "../whatsapp/localCoverage.js";
 import {prisma} from "../../lib/prisma.js";
 
 export const SECOND_ATTEMPT_WAIT_DAYS=5;
@@ -11,17 +13,14 @@ export function addBusinessDays(value,days=SECOND_ATTEMPT_WAIT_DAYS){
 export const validChat=id=>/^\d+@(lid|c\.us|s\.whatsapp\.net)$/.test(String(id||""));
 function refusal(text){return /(?:n[aã]o\s+(?:tenho|temos|quero|queremos)\s+interesse|sem\s+interesse|pare\s+de\s+(?:me\s+)?enviar|n[aã]o\s+me\s+mande|remova\s+meu\s+contato)/i.test(text)}
 export async function getLiveHistory(sessionId,chatId){
- const base=process.env.OPENWA_URL?.trim().replace(/\/+$/,""),key=process.env.OPENWA_API_KEY?.trim();
- if(!base||!key)throw Error("OpenWA não configurado.");
- const url=new URL(base+"/api/sessions/"+encodeURIComponent(openwaConnectionId())+"/messages/"+encodeURIComponent(chatId)+"/history");
- url.searchParams.set("limit","100");url.searchParams.set("includeMedia","false");
- const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),12000);
- try{
-  const response=await fetch(url,{headers:{"X-API-Key":key,Accept:"application/json"},signal:controller.signal,cache:"no-store"});
-  if(!response.ok)throw Error("Histórico OpenWA HTTP "+response.status);
-  const raw=await response.json(),items=Array.isArray(raw)?raw:Array.isArray(raw?.messages)?raw.messages:[];
-  return items.filter(m=>m.chatId===chatId&&!m.isGroup&&typeof m.fromMe==="boolean"&&Number.isFinite(Number(m.timestamp))&&Number(m.timestamp)>0).map(m=>({...m,at:new Date(Number(m.timestamp)*1000)})).sort((a,b)=>a.at-b.at);
- }finally{clearTimeout(timeout)}
+ if(!sessionId)throw Error("Conta comercial inválida.");
+ return readHistory(chatId);
+}
+export async function evaluateLocalSecondAttempt({sessionId,chatId,leadId,firstSentAt,firstMessage,now=new Date()}){
+ const result=await readLocalAssessment(prisma,{account:sessionId,chatId,leadId,firstSentAt,firstMessage,now});
+ if(result.status!=="verified")return result;
+ const eligibleAt=addBusinessDays(result.lastOutgoingAt);
+ return {status:now>=eligibleAt?"review":"waiting",reason:now>=eligibleAt?"Conferência manual recente; segunda tentativa pode ser revisada.":"Aguardando cinco dias úteis.",lastOutgoingAt:result.lastOutgoingAt,eligibleAt};
 }
 export function evaluateSecondAttempt({history,firstSentAt,now=new Date()}){
  const first=new Date(firstSentAt);
@@ -29,7 +28,7 @@ export function evaluateSecondAttempt({history,firstSentAt,now=new Date()}){
  if(!history.length)return {status:"blocked",reason:"Histórico WhatsApp indisponível ou vazio."};
  if(history.length>=100&&history[0].at.getTime()>first.getTime()+120000)return {status:"blocked",reason:"Histórico truncado; não é possível conferir as tentativas anteriores."};
  const after=history.filter(m=>m.at.getTime()>first.getTime()+120000);
- const replies=after.filter(m=>m.fromMe===false);
+ const replies=history.filter(m=>m.fromMe===false&&m.at.getTime()>=first.getTime());
  const outgoing=after.filter(m=>m.fromMe===true);
  if(replies.some(m=>refusal(String(m.body||""))))return {status:"closed",reason:"Recusa identificada no histórico."};
  if(replies.length)return {status:"blocked",reason:"Lead já respondeu após o primeiro envio; acompanhamento comercial necessário."};
@@ -46,24 +45,27 @@ export async function inspectSecondAttempt({sessionId,chatId}){
  if(!first?.sentAt||dispatch?.status!=="sent")throw Error("Primeiro envio da recuperação não confirmado.");
  const existing=await prisma.recoverySecondAttempt.findUnique({where:{sessionId_chatId:{sessionId,chatId}}});
  if(existing&&["sending","sent","uncertain","closed"].includes(existing.status))return existing;
+ if(await hasRecordedRefusal(prisma,sessionId,chatId)||await hasRecordedReply(prisma,sessionId,chatId,first.sentAt)){
+  const payload={firstSentAt:first.sentAt,lastOutgoingAt:first.sentAt,eligibleAt:addBusinessDays(first.sentAt),status:"closed",reason:"Resposta registrada via webhook."};return prisma.recoverySecondAttempt.upsert({where:{sessionId_chatId:{sessionId,chatId}},create:{sessionId,chatId,...payload},update:{status:"closed",reason:payload.reason}});
+ }
  const [outcome,commercial,history]=await Promise.all([
   prisma.recoveryOutcome.findUnique({where:{sessionId_chatId:{sessionId,chatId}}}),
   prisma.recoveryCommercial.findUnique({where:{sessionId_chatId:{sessionId,chatId}}}),
-  getLiveHistory(sessionId,chatId)
+  evaluateLocalSecondAttempt({sessionId,chatId,firstSentAt:first.sentAt,firstMessage:first.messageText})
  ]);
  const result=first.status==="close_approved"||first.status==="ineligible"||outcome||commercial?.phase?
   {status:"closed",reason:"Contato encerrado ou em negociação; não reenviar."}:
-  evaluateSecondAttempt({history,firstSentAt:first.sentAt});
- const status=existing?.status==="approved"&&result.status==="review"?"approved":result.status;
+  history;
+ const status=existing?.status==="approved"&&(result.status==="review"||result.coverageRequired)?"approved":result.status;
  const payload={firstSentAt:first.sentAt,lastOutgoingAt:result.lastOutgoingAt||first.sentAt,checkedAt:new Date(),eligibleAt:result.eligibleAt||addBusinessDays(first.sentAt),status,reason:result.reason,messageText:existing?.messageText||"",approvedAt:status==="approved"?existing?.approvedAt:null};
  return prisma.recoverySecondAttempt.upsert({where:{sessionId_chatId:{sessionId,chatId}},create:{sessionId,chatId,...payload},update:payload});
 }
 export async function approveSecondAttempt({sessionId,chatId,messageText}){
  const text=String(messageText||"").trim();
  if(text.length<10||text.length>900)throw Error("Mensagem deve conter entre 10 e 900 caracteres.");
- // Recheck live messages at the moment of approval, never trust a cached decision.
+ // Recheck local evidence and the short-lived human verification before approval.
  const inspected=await inspectSecondAttempt({sessionId,chatId});
- if(!["review","approved"].includes(inspected.status)||inspected.eligibleAt>new Date())throw Error("Histórico indica que a segunda tentativa não está elegível.");
+ if(!["review","approved"].includes(inspected.status)||inspected.eligibleAt>new Date()||(await evaluateLocalSecondAttempt({sessionId,chatId,firstSentAt:inspected.firstSentAt,firstMessage:(await prisma.recoveryDecision.findUnique({where:{sessionId_chatId:{sessionId,chatId}}}))?.messageText})).status!=="review")throw Error("Segunda tentativa não elegível; confira a conversa e registre uma verificação recente.");
  const changed=await prisma.recoverySecondAttempt.updateMany({where:{id:inspected.id,status:{in:["review","approved"]},checkedAt:inspected.checkedAt},data:{status:"approved",messageText:text,approvedAt:new Date()}});
  if(!changed.count)throw Error("Estado mudou; revise antes de aprovar.");
  return prisma.recoverySecondAttempt.findUnique({where:{id:inspected.id}});

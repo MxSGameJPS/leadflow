@@ -1,5 +1,5 @@
 import { access } from "node:fs/promises";
-import os from "node:os";
+import { runtimeHomeDirectory } from "../runtimeDirectories.js";
 import path from "node:path";
 import { runIntentCommand } from "../commandRunner.js";
 import { buildFreelanceQueries, cleanIntentQuery } from "../intentQueries.js";
@@ -20,7 +20,7 @@ async function agentReachCommand() {
   if (cachedCommand) return cachedCommand;
   const explicit = String(process.env.LEADFLOW_AGENT_REACH_COMMAND || "").trim();
   if (explicit) return (cachedCommand = explicit);
-  const home = os.homedir();
+  const home = runtimeHomeDirectory();
   const local = process.platform === "win32"
     ? await firstExisting([
         path.join(home, ".leadflow-intent-venv", "Scripts", "agent-reach.exe"),
@@ -74,6 +74,7 @@ async function searchExa(query, limit) {
     "exa.web_search_exa",
     `query=${query}`,
     `numResults=${limit}`,
+    "objective=Find original public pages containing relevant explicit commercial intent or freelance requests. Prioritize direct source pages and exclude unrelated tutorials and duplicates.",
   ], { timeoutMs: 45_000 });
   return result.stdout;
 }

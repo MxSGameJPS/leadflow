@@ -22,6 +22,8 @@ export const COUNTRY_NAMES = {
 };
 
 const WEBSITE_GROUPS = [
+  { label: "Rede / afiliado", weak: true, hosts: ["crossfit.com"] },
+  { label: "Diretório de terceiros", weak: true, hosts: ["guiafacil.com", "superplano.com.br", "portalmicropigmentacao.com.br", "guiasaudebrasil.com.br", "agendarconsulta.com", "cylex.com.br", "guiapj.com.br", "casadosdados.com.br", "efirma.com.br", "cebes.com.br", "b2bleads.com.br", "guiamais.com.br", "telelistas.net", "econodata.com.br", "cnpj.biz", "solutudo.com.br", "apontador.com.br", "restaurantguru.com", "tripadvisor.com", "tripadvisor.com.br", "yelp.com"] },
   { label: "Instagram", weak: true, hosts: ["instagram.com"] },
   { label: "Facebook", weak: true, hosts: ["facebook.com", "fb.com"] },
   { label: "Link na bio", weak: true, hosts: ["linktr.ee", "beacons.ai", "bio.site", "meulink.bio.br", "campsite.bio", "taplink.cc"] },
@@ -83,9 +85,9 @@ export function isPossibleWhatsApp(phone, country = "BR") {
 }
 
 function opportunityText(presence) {
-  if (presence.type === "Sem presença encontrada") return "Não possui presença digital encontrada — oportunidade para oferecer um site do zero.";
+  if (presence.type === "Sem presença encontrada") return "Nenhuma presença digital identificada nesta pesquisa — confirme antes de propor um site.";
   if (presence.hasOwnSite) return "Possui site próprio. Avalie qualidade, velocidade, SEO e conversão antes da abordagem.";
-  return `Usa apenas ${presence.type.toLowerCase()} — oportunidade para oferecer um site próprio.`;
+  return `Presença identificada em ${presence.type.toLowerCase()}; site próprio ainda não confirmado.`;
 }
 
 export function normalizePlaceLead(place, filters, { source = "Google Maps", reasonPrefix = "Encontrado automaticamente no Google Maps" } = {}) {
@@ -99,7 +101,7 @@ export function normalizePlaceLead(place, filters, { source = "Google Maps", rea
     phone,
     address,
     email: clean(place.email),
-    instagram: presence.type === "Instagram" ? site : null,
+    instagram: presence.type === "Instagram" ? site : clean(place.instagram),
     rating,
     reviews,
     presence,
@@ -121,7 +123,7 @@ export function normalizePlaceLead(place, filters, { source = "Google Maps", rea
     email: clean(place.email),
     whatsapp: null,
     site,
-    instagram: presence.type === "Instagram" ? site : null,
+    instagram: presence.type === "Instagram" ? site : clean(place.instagram),
     weakSite: presence.weak,
     googleRating: rating === null ? null : String(rating),
     googleReviews: reviews === null ? null : String(reviews),

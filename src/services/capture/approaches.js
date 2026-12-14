@@ -64,3 +64,18 @@ export function buildCaptureMessage(lead,variant=captureApproachForLead(lead)){
  if(variant==="oportunidade")return `Olá, tudo bem? Meu nome é Saulo Pavanello. Estou entrando em contato porque trabalho com páginas que ajudam negócios como ${name} a ${benefit}. Posso te mostrar uma possibilidade simples para o negócio, sem compromisso? Aqui estão algumas prévias do que desenvolvo: ${page}`;
  return `Olá! Sou Saulo Pavanello, trabalho com desenvolvimento de sites e sistemas. Estou apresentando meu trabalho para negócios${context}, como ${name}. Um site próprio pode ${benefit}. Posso te contar uma ideia para vocês? Se quiser conhecer meu estilo de trabalho: ${page}`;
 }
+
+// O link de portfólio não equivale a uma oferta personalizada.
+export function hasPreviewOffer(value){
+ const content=String(value||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/https?:\/\/\S+/g,"");
+ return content.split(/[.!?\n]+/).some(sentence=>/\b(?:posso|podemos|gostaria de|quero|ofereco|oferecemos|que tal|quer que eu)\b/.test(sentence)&&/\b(?:preparar|criar|desenvolver|mostrar|enviar|apresentar|fazer|ofereco|oferecemos)\b/.test(sentence)&&/\bprevia\b/.test(sentence)&&/\b(?:gratuita|gratis|sem custo)\b/.test(sentence)&&/\b(?:voce|voces|sua|seu|te|empresa|negocio)\b/.test(sentence)&&!/\b(?:nao posso|nao podemos|nao ofereco|nao quero)\b/.test(sentence));
+}
+export function ensurePreviewOffer(value){
+ const message=stripPortfolioLink(value);
+ if(hasPreviewOffer(message))return message;
+ return [message,"Posso preparar uma prévia gratuita de um site para sua empresa, sem compromisso?"].filter(Boolean).join("\n\n");
+}
+
+export function stripPortfolioLink(value){
+ return String(value||"").replace(/(?:Alguns exemplos do meu trabalho|Aqui estão algumas prévias do que desenvolvo|Se quiser conhecer meu estilo de trabalho)\s*:\s*(?:https?:\/\/)?(?:www\.)?saulopavanello\.com\.br(?:\/[^\s]*)?/gi,"").replace(/(?:https?:\/\/)?(?:www\.)?saulopavanello\.com\.br(?:\/[^\s]*)?/gi,"").replace(/(?:^|\n)[ \t]*[^\n]*\b(?:portf[oó]lio|exemplos do meu trabalho|exemplos de trabalhos)\s*:[ \t]*(?=\n|$)/gi,"").trim();
+}

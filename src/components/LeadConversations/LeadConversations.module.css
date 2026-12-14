@@ -1,0 +1,1 @@
+.panel{display:grid;gap:12px;padding:16px}.panel p{margin:0;color:var(--text,#eee);white-space:pre-wrap;overflow-wrap:anywhere}.message,.out{max-width:85%;padding:12px;border-radius:10px;background:var(--surface-2,#263447);display:grid;gap:6px}.out{justify-self:end;background:#164b40;color:white}.panel small{color:var(--muted,#a6b1c2)}.out small{color:#c7e5dc}

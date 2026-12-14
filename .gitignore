@@ -29,3 +29,6 @@ generated-sites/
 
 
 .leadflow-capture-intake.json
+
+.leadflow-promotions.json
+.leadflow-promotions.json.*

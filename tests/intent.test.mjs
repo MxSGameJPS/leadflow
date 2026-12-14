@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import os from "node:os";
+import path from "node:path";
+import { runtimeHomeDirectory, runtimeAppDataDirectory } from "../src/services/intent/runtimeDirectories.js";
 import { buildFreelanceQueries, buildIntentQueries, cleanIntentQuery } from "../src/services/intent/intentQueries.js";
 import { normalizeRawSignal, extractSignalsFromCommandOutput } from "../src/services/intent/intentNormalizer.js";
 import { calculateIntentScore, fallbackIntentClassification, gradeFromIntentScore, intentBand } from "../src/services/intent/intentScoring.js";
 import { normalizeIntentSearchInput } from "../src/services/intent/intentService.js";
 import { buildWindowsCmdLine, quoteWindowsCmdArg } from "../src/services/intent/commandRunner.js";
 
+assert.equal(runtimeHomeDirectory(), os.homedir());
+assert.equal(runtimeAppDataDirectory(), process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"));
 assert.equal(cleanIntentQuery('"preciso" & site | agora'), "preciso site agora");
 assert.equal(quoteWindowsCmdArg("preciso de site"), '"preciso de site"');
 const mcporterPath = String.raw`C:\\Users\\marys\\AppData\\Roaming\\npm\\mcporter.cmd`;

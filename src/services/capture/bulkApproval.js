@@ -1,4 +1,5 @@
-import {yearEndWindow} from "./yearEndCampaign.js";
+import {getActivePromotion} from "./promotionStore.js";
+import {buildPromotionMessage} from "./promotionPolicy.js";
 import {prisma} from "../../lib/prisma.js";
 import {getLead} from "../../repositories/leadRepository.js";
 import {captureApproachForLead,buildCaptureMessage} from "./approaches.js";
@@ -23,7 +24,7 @@ export async function authorizeCaptureBatch({sessionId,leadIds}){
  if(!Array.isArray(leadIds)||!leadIds.length||leadIds.length>50||new Set(leadIds).size!==leadIds.length||leadIds.some(x=>typeof x!=="string"||x.length>128))throw Error("Selecione de 1 a 50 leads distintos.");
  const results=[];
  const blackFriday=captureCampaignActive();
- const yearEnd=yearEndWindow();
+ const promotion=getActivePromotion();
  for(const leadId of leadIds){
   let lead=null, existing=null;
   try{
@@ -37,8 +38,8 @@ export async function authorizeCaptureBatch({sessionId,leadIds}){
    if(/(?:não|nao) (?:tenho|temos|quero|queremos) interesse|sem interesse|pare de enviar|remova meu contato/i.test(String(lead.notes||"")))throw new CaptureRejection("Possível recusa registrada nas observações do lead.");
    const phone=candidatePhone(lead);
    if(!phone){
-    const variant=captureApproachForLead(lead,{blackFriday,yearEnd});
-    const data={sessionId,chatId:"pending:"+leadId,status:"number_review",messageText:buildCaptureMessage(lead,variant),approachVariant:"auto_"+variant,approvedAt:new Date(),errorReason:"Sem telefone válido. Corrija a ficha e reenfileire na aba Erro."};
+    const variant=promotion?.id||captureApproachForLead(lead,{blackFriday});
+    const data={sessionId,chatId:"pending:"+leadId,status:"number_review",messageText:(promotion?buildPromotionMessage(lead,promotion):buildCaptureMessage(lead,variant)),approachVariant:"auto_"+variant,approvedAt:new Date(),errorReason:"Sem telefone válido. Corrija a ficha e reenfileire na aba Erro."};
     if(existing){const changed=await prisma.captureApproval.updateMany({where:{id:existing.id,status:existing.status},data});if(changed.count!==1)throw Error("Situação alterada; atualize a tela.");}else await prisma.captureApproval.create({data:{leadId,...data}});
     await syncCaptureStageSafely(leadId,"number_review");
     results.push({leadId,name:lead.name,status:"review",reason:"Sem telefone válido: corrija a ficha e reenfileire na aba Erro."});
@@ -53,8 +54,8 @@ export async function authorizeCaptureBatch({sessionId,leadIds}){
    if(duplicates||recovery||recoveryDispatch||otherRecovery)throw new CaptureRejection("Contato já registrado na Captação ou Recuperação.");
    const qualified=scoreCaptureLead(lead);
    if(!qualified.eligible)throw new CaptureRejection("Revisão necessária: "+qualified.warnings.join(" "));
-   const variant=captureApproachForLead(lead,{blackFriday,yearEnd});
-   const message=buildCaptureMessage(lead,variant);
+   const variant=promotion?.id||captureApproachForLead(lead,{blackFriday});
+   const message=(promotion?buildPromotionMessage(lead,promotion):buildCaptureMessage(lead,variant));
    if(message.length<20||message.length>2000)throw new CaptureRejection("Mensagem de abordagem inválida.");
    const data={sessionId,chatId,status:"approved",messageText:message,approachVariant:"auto_"+variant,approvedAt:new Date(),errorReason:""};
    if(existing){const changed=await prisma.captureApproval.updateMany({where:{id:existing.id,status:existing.status},data});if(changed.count!==1)throw Error("Situação alterada; atualize a tela.");}else await prisma.captureApproval.create({data:{leadId,...data}});
@@ -97,8 +98,9 @@ export async function repairInvalidCaptureNumber({sessionId,leadId}){
  if(other||recovery||dispatch)throw Error("Novo número já consta na Captação ou Recuperação.");
  const qualified=scoreCaptureLead(lead);
  if(!qualified.eligible)throw Error("Revisão necessária: "+qualified.warnings.join(" "));
- const variant=captureApproachForLead(lead,{blackFriday:captureCampaignActive(),yearEnd:yearEndWindow()});
- const changed=await prisma.captureApproval.updateMany({where:{id:existing.id,status:existing.status,chatId:existing.chatId},data:{chatId,status:"approved",approvedAt:new Date(),errorReason:"",approachVariant:"auto_"+variant,messageText:buildCaptureMessage(lead,variant)}});
+ const promotion=getActivePromotion();
+ const variant=promotion?.id||captureApproachForLead(lead,{blackFriday:captureCampaignActive()});
+ const changed=await prisma.captureApproval.updateMany({where:{id:existing.id,status:existing.status,chatId:existing.chatId},data:{chatId,status:"approved",approvedAt:new Date(),errorReason:"",approachVariant:"auto_"+variant,messageText:(promotion?buildPromotionMessage(lead,promotion):buildCaptureMessage(lead,variant))}});
  if(changed.count!==1)throw Error("Situação alterada; atualize a tela.");
  await syncCaptureStageSafely(leadId,"approved");
  return {leadId,status:"approved",chatId};

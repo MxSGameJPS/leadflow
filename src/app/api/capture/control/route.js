@@ -1,4 +1,5 @@
-import {yearEndStatus} from "../../../../services/capture/yearEndCampaign.js";
+import {isSqliteBusy} from "../../../../lib/sqliteErrors.js";
+import {getDispatchHealth} from "../../../../services/whatsapp/dispatchSafety.js";
 import {commercialAccountId} from "../../../../services/whatsapp/accountIdentity.js";
 import {hasOtherSessionData} from "../../../../services/whatsapp/sessionContinuity.js";
 import {NextResponse} from "next/server";
@@ -9,6 +10,10 @@ import {getWorkWindow} from "../../../../services/recovery/workSchedule.js";
 import {getCaptureDailyUsage} from "../../../../services/capture/dailyQuota.js";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
+function unavailable(error){
+ if(isSqliteBusy(error))return NextResponse.json({error:"Banco SQLite temporariamente ocupado. Atualize o painel após alguns segundos; confira o estado antes de repetir uma ação."},{status:503,headers:{"Retry-After":"5"}});
+ return NextResponse.json({error:error.message},{status:500});
+}
 function reject(){return NextResponse.json({error:"Controle disponível apenas no ambiente local."},{status:403})}
 async function snapshot(){
  const sessionId=commercialAccountId();
@@ -23,13 +28,13 @@ async function snapshot(){
   prisma.captureFollowup.count({where:{sessionId,status:{in:["sending","uncertain"]}}})
  ]):[0,0,0];
  const [campaignApproved,campaignSent]=sessionId?await Promise.all([prisma.captureApproval.count({where:{sessionId,status:"approved",approachVariant:{in:["black_friday","auto_black_friday"]}}}),prisma.captureApproval.count({where:{sessionId,status:"sent",approachVariant:{in:["black_friday","auto_black_friday"]}}})]):[0,0];
- const [recoverySending,captureSending]=sessionId?await Promise.all([prisma.recoveryDispatch.count({where:{sessionId,status:"sending"}}),prisma.captureApproval.count({where:{sessionId,status:"sending"}})]):[0,0];
+ const [recoverySending,captureSending,followupSending,secondSending]=sessionId?await Promise.all([prisma.recoveryDispatch.count({where:{sessionId,status:"sending"}}),prisma.captureApproval.count({where:{sessionId,status:"sending"}}),prisma.captureFollowup.count({where:{sessionId,status:"sending"}}),prisma.recoverySecondAttempt.count({where:{sessionId,status:"sending"}})]):[0,0,0,0];
  const captureUsage=await getCaptureDailyUsage(prisma,sessionId);
- return {captureDailyLimit:captureUsage.limit,captureQuotaUsed:captureUsage.used,captureConfirmedToday:captureUsage.confirmed,captureRemaining:captureUsage.remaining,campaign:{active:captureCampaignActive(),available:blackFridayWindow(),price:500},campaignApproved,campaignSent,yearEnd:yearEndStatus(),running:captureRunning(),recoveryRunning:recoveryRunning(),sundayBlocked:getWorkWindow().sundayBlocked,working:getWorkWindow().working,approved,sent,uncertain,followupApproved,followupSent,followupUncertain,recoveryBlock:recoverySending,blocked:recoverySending>0||captureSending>0||followupUncertain>0,sessionConfigured:!!process.env.OPENWA_SESSION_ID?.trim(),sessionMigrationRequired:await hasOtherSessionData(prisma,sessionId)};
+ return {captureDailyLimit:captureUsage.limit,captureQuotaUsed:captureUsage.used,captureConfirmedToday:captureUsage.confirmed,captureRemaining:captureUsage.remaining,campaign:{active:captureCampaignActive(),available:blackFridayWindow(),price:500},campaignApproved,campaignSent,running:captureRunning(),recoveryRunning:recoveryRunning(),sundayBlocked:getWorkWindow().sundayBlocked,working:getWorkWindow().working,approved,sent,uncertain,followupApproved,followupSent,followupUncertain,recoveryBlock:recoverySending,dispatchHealth:getDispatchHealth(),blocked:recoverySending>0||captureSending>0||followupSending>0||secondSending>0,sessionConfigured:!!process.env.OPENWA_SESSION_ID?.trim(),sessionMigrationRequired:await hasOtherSessionData(prisma,sessionId)};
 }
 export async function GET(){
  if(process.env.NODE_ENV==="production")return reject();
- try{return NextResponse.json(await snapshot())}catch(e){return NextResponse.json({error:e.message},{status:500})}
+ try{return NextResponse.json(await snapshot())}catch(e){return unavailable(e)}
 }
 export async function POST(request){
  if(process.env.NODE_ENV==="production")return reject();
@@ -46,5 +51,5 @@ export async function POST(request){
   else if(action==="start_recovery"||action==="pause_recovery")setRecoveryRunning(action==="start_recovery");
   else setCaptureRunning(action==="start");
   return NextResponse.json(await snapshot());
- }catch(e){return NextResponse.json({error:e.message},{status:500})}
+ }catch(e){return unavailable(e)}
 }
