@@ -49,7 +49,8 @@
     "whatsapp:webhook:doctor": "node scripts/whatsapp-webhook-doctor.mjs",
     "whatsapp:webhook:bridge": "node scripts/whatsapp-webhook-bridge.mjs",
     "db:doctor": "node scripts/sqlite-doctor.mjs",
-    "test:sqlite": "node --test tests/sqlite-runtime.test.mjs"
+    "test:sqlite": "node --test tests/sqlite-runtime.test.mjs",
+    "whatsapp:dispatch-review": "node scripts/whatsapp-dispatch-review.mjs"
   },
   "dependencies": {
     "@prisma/client": "6.2.1",

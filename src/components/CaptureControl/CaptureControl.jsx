@@ -50,7 +50,7 @@ export default function CaptureControl(){
   {state?.sundayBlocked&&<p role="status">Hoje é domingo: ambos os agentes ficam impedidos de enviar, mesmo se a chave estiver ligada. O painel continua disponível.</p>}
   {state&&<p>{state.approved} aprovado(s) aguardando · {state.sent} enviado(s) · {state.uncertain} em andamento/incerto(s)</p>}
   {state&&<p role="status">Cota da Captação hoje: <strong>{state.captureQuotaUsed}/{state.captureDailyLimit}</strong> ocupadas · {state.captureConfirmedToday} confirmadas · {state.captureRemaining} disponíveis (inclui envios incertos).</p>}
-  {(state?.running||state?.recoveryRunning)&&state?.dispatchHealth?.technicalHold&&<p role="status" className={s.error}>OpenWA: suspensão técnica temporária. {state.dispatchHealth.reason}. Nova verificação automática.</p>}
+  {state?.dispatchHealth?.manualReview?<p role="alert" className={s.error}>OpenWA: envio bloqueado para revisão de LID. A sessão pronta não confirma envio. Verifique um envio de teste autorizado antes de liberar a revisão.</p>:(state?.running||state?.recoveryRunning)&&state?.dispatchHealth?.technicalHold&&<p role="status" className={s.error}>OpenWA: suspensão técnica temporária. {state.dispatchHealth.reason}. Nova verificação automática.</p>}
   {state?.blocked&&<p role="status" className={s.error}>Há um envio em andamento. O agente aguardará sua conclusão antes de abordar o próximo lead.</p>}
   {state&&state.uncertain>0&&<p role="status">{state.uncertain} tentativa(s) em andamento/incerta(s) para conferência. Resultados incertos não bloqueiam os próximos leads; não serão reenviados automaticamente.</p>}
   {error&&<p role="alert" className={s.error}>{error}</p>}</div>

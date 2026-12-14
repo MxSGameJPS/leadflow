@@ -292,3 +292,33 @@ test("HTTP 400 de resolução do destinatário não equivale a queda do OpenWA n
  assert.equal(classifyCaptureRejection(422,"invalid recipient",true),"invalid_number");
  assert.equal(classifyCaptureRejection(422,"invalid recipient",false),"uncertain");
 });
+
+test("LID send failure cannot be cleared by a ready probe or restart",async()=>{
+ let now=1_000_000,state={lastAttemptAt:0,retryAt:0,failures:0,reason:"",checkedAt:0},probes=0;
+ const deps={clock:()=>now,read:()=>({...state}),write:value=>{state={...value}},probe:async()=>{probes++;return {ready:true}},log:{warn(){},info(){}}};
+ let safety=createDispatchSafety(deps);
+ safety.markAttempt();
+ safety.recordFailure("OpenWA HTTP 500: WhatsApp Web rejected the operation: Error: No LID for user");
+ assert.equal(safety.snapshot().manualReview,true);
+ assert.equal(classifyCaptureRejection(500,"No LID for user",true),"uncertain");
+ now+=60*60_000;
+ safety=createDispatchSafety(deps);
+ assert.equal(await safety.requireConnection(),false);
+ assert.equal(probes,0);
+ safety.recordFailure("Offline");
+ assert.equal(safety.snapshot().manualReview,true);
+ assert.throws(()=>safety.acknowledgeReview());
+ assert.equal(safety.acknowledgeReview({confirmed:true}),true);
+ assert.equal(state.lastAttemptAt,1_000_000);
+ assert.equal(await safety.requireConnection(),true);
+});
+test("legacy LID hold is recognized and explicit review does not shorten the interval",async()=>{
+ let now=1_000_000,state={lastAttemptAt:now,retryAt:0,failures:1,reason:"No LID for user",checkedAt:now};
+ const safety=createDispatchSafety({clock:()=>now,read:()=>({...state}),write:value=>{state={...value}},probe:async()=>({ready:true}),log:{warn(){},info(){}}});
+ assert.equal(safety.snapshot().manualReview,true);
+ assert.equal(await safety.requireConnection(),false);
+ assert.equal(safety.acknowledgeReview({confirmed:true}),true);
+ assert.equal(await safety.requireConnection(),false);
+ now+=30*60_000;
+ assert.equal(await safety.requireConnection(),true);
+});
